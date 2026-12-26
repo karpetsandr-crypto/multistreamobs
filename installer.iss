@@ -1,7 +1,7 @@
 ﻿[Setup]
 AppId=twitch-second-obs-plugin
 AppName=Twitch Second Stream для OBS
-AppVersion=1.0
+AppVersion=1.1
 DefaultDirName={commonappdata}\obs-studio\plugins\twitch-second
 DisableDirPage=yes
 DisableProgramGroupPage=yes

@@ -4,6 +4,10 @@
 #include <obs-frontend-api.h>
 #include <util/platform.h>
 #include <browser-panel.hpp>
+#include "obs-websocket-api.h"
+
+#include <mutex>
+#include <string>
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -331,6 +335,92 @@ void updateStats()
 				     .arg(video ? video_output_get_skipped_frames(video) : 0));
 }
 
+// ---------- Связь с телефоном (через WebSocket-сервер OBS) ----------
+
+// Запросы приходят не из потока интерфейса, поэтому телефон читает готовый снимок,
+// а команды передаются в поток интерфейса.
+struct Snapshot {
+	bool active = false, reconnecting = false, autoStart = true;
+	long long bytes = 0, frames = 0, dropped = 0, seconds = 0;
+	double congestion = 0;
+	std::string nick, status;
+} snapshot;
+std::mutex snapshotLock;
+
+void updateSnapshot()
+{
+	if (!settingsPage)
+		return;
+	Snapshot next;
+	next.autoStart = ui.autoStart->isChecked();
+	next.nick = ui.nick->text().trimmed().toLower().toStdString();
+	next.status = ui.status->text().toStdString();
+	if (stream.active()) {
+		next.active = true;
+		next.reconnecting = obs_output_reconnecting(stream.output);
+		next.bytes = (long long)obs_output_get_total_bytes(stream.output);
+		next.frames = obs_output_get_total_frames(stream.output);
+		next.dropped = obs_output_get_frames_dropped(stream.output);
+		next.congestion = obs_output_get_congestion(stream.output);
+		next.seconds = twitchMeter.clock.isValid() ? twitchMeter.clock.elapsed() / 1000 : 0;
+	}
+	std::lock_guard<std::mutex> lock(snapshotLock);
+	snapshot = next;
+}
+
+void onGetStatus(obs_data_t *, obs_data_t *response, void *)
+{
+	std::lock_guard<std::mutex> lock(snapshotLock);
+	obs_data_set_bool(response, "active", snapshot.active);
+	obs_data_set_bool(response, "reconnecting", snapshot.reconnecting);
+	obs_data_set_bool(response, "autoStart", snapshot.autoStart);
+	obs_data_set_int(response, "bytes", snapshot.bytes);
+	obs_data_set_int(response, "frames", snapshot.frames);
+	obs_data_set_int(response, "dropped", snapshot.dropped);
+	obs_data_set_int(response, "seconds", snapshot.seconds);
+	obs_data_set_double(response, "congestion", snapshot.congestion);
+	obs_data_set_string(response, "nick", snapshot.nick.c_str());
+	obs_data_set_string(response, "status", snapshot.status.c_str());
+}
+
+template<typename F> void onUiThread(F action)
+{
+	if (settingsPage)
+		QMetaObject::invokeMethod(settingsPage.data(), action, Qt::QueuedConnection);
+}
+
+void onStartTwitch(obs_data_t *, obs_data_t *, void *)
+{
+	onUiThread([] { startStream(); });
+}
+
+void onStopTwitch(obs_data_t *, obs_data_t *, void *)
+{
+	onUiThread([] { stopStream(); });
+}
+
+void onSetAuto(obs_data_t *request, obs_data_t *, void *)
+{
+	const bool enabled = obs_data_get_bool(request, "enabled");
+	onUiThread([enabled] {
+		ui.autoStart->setChecked(enabled);
+		saveSettings();
+	});
+}
+
+void registerRemote()
+{
+	obs_websocket_vendor vendor = obs_websocket_register_vendor("twitch-second");
+	if (!vendor) {
+		blog(LOG_WARNING, "[twitch-second] WebSocket-сервер OBS недоступен, пульт работать не будет");
+		return;
+	}
+	obs_websocket_vendor_register_request(vendor, "GetStatus", onGetStatus, nullptr);
+	obs_websocket_vendor_register_request(vendor, "Start", onStartTwitch, nullptr);
+	obs_websocket_vendor_register_request(vendor, "Stop", onStopTwitch, nullptr);
+	obs_websocket_vendor_register_request(vendor, "SetAuto", onSetAuto, nullptr);
+}
+
 // ---------- Браузерные панели ----------
 
 void closeViews()
@@ -536,8 +626,10 @@ void obs_module_post_load(void)
 	QObject::connect(timer, &QTimer::timeout, page, [] {
 		updateStatus();
 		updateStats();
+		updateSnapshot();
 	});
 	timer->start(1000);
+	registerRemote();
 }
 
 void obs_module_unload(void)

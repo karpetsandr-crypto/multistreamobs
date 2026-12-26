@@ -1,0 +1,227 @@
+package app.twitchsecond.remote;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.SharedPreferences;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.VibrationEffect;
+import android.os.Build;
+import android.os.Vibrator;
+import android.util.Base64;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebChromeClient;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/** Вкладки: пульт и статистика (локальная страница), чат и события Twitch, чат YouTube. */
+public class MainActivity extends Activity {
+    private WebView panel, twitch, youtube;
+    private LinearLayout twitchPage, youtubePage;
+    private SharedPreferences prefs;
+    private String nick = "";
+
+    @Override
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        prefs = getSharedPreferences("pult", MODE_PRIVATE);
+        nick = prefs.getString("nick", "");
+
+        LinearLayout root = column();
+        root.setFitsSystemWindows(true);
+        LinearLayout tabs = row(root);
+        FrameLayout pages = new FrameLayout(this);
+        root.addView(pages, new LinearLayout.LayoutParams(-1, 0, 1));
+
+        // Локальная страница с доступом к Java. Внешние сайты в неё не загружаются.
+        panel = web();
+        panel.addJavascriptInterface(new Bridge(), "Android");
+        panel.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, String url) {
+                return true;
+            }
+        });
+        panel.setWebChromeClient(new WebChromeClient());
+        panel.loadUrl("file:///android_asset/index.html");
+        pages.addView(panel);
+
+        twitchPage = column();
+        LinearLayout twitchButtons = row(twitchPage);
+        twitch = web();
+        twitchPage.addView(twitch, new LinearLayout.LayoutParams(-1, 0, 1));
+        button(twitchButtons, "Чат", v -> openTwitch("https://www.twitch.tv/popout/%s/chat?darkpopout"));
+        button(twitchButtons, "События",
+                v -> openTwitch("https://dashboard.twitch.tv/popout/u/%s/stream-manager/activity-feed"));
+        button(twitchButtons, "Вход", v -> twitch.loadUrl("https://www.twitch.tv/login"));
+        button(twitchButtons, "Ник", v -> ask("Ник на Twitch", nick, this::setNick));
+        pages.addView(twitchPage);
+
+        youtubePage = column();
+        LinearLayout youtubeButtons = row(youtubePage);
+        youtube = web();
+        youtubePage.addView(youtube, new LinearLayout.LayoutParams(-1, 0, 1));
+        button(youtubeButtons, "Ссылка на эфир",
+                v -> ask("Ссылка на трансляцию YouTube", prefs.getString("video", ""), this::setVideo));
+        button(youtubeButtons, "Обновить", v -> youtube.reload());
+        pages.addView(youtubePage);
+
+        button(tabs, "Пульт", v -> showPanel("control"));
+        button(tabs, "Статистика", v -> showPanel("stats"));
+        button(tabs, "Twitch", v -> {
+            show(twitchPage);
+            if (twitch.getUrl() == null) openTwitch("https://www.twitch.tv/popout/%s/chat?darkpopout");
+        });
+        button(tabs, "YouTube", v -> {
+            show(youtubePage);
+            if (youtube.getUrl() == null) setVideo(prefs.getString("video", ""));
+        });
+
+        setContentView(root);
+        show(panel);
+    }
+
+    private void showPanel(String tab) {
+        show(panel);
+        panel.evaluateJavascript("showTab('" + tab + "')", null);
+    }
+
+    private void show(View page) {
+        for (View v : new View[]{panel, twitchPage, youtubePage}) {
+            v.setVisibility(v == page ? View.VISIBLE : View.GONE);
+        }
+    }
+
+    private void openTwitch(String format) {
+        if (nick.isEmpty()) {
+            ask("Ник на Twitch", "", value -> {
+                setNick(value);
+                if (!nick.isEmpty()) openTwitch(format);
+            });
+            return;
+        }
+        twitch.loadUrl(String.format(format, nick));
+    }
+
+    private void setNick(String value) {
+        String clean = value.trim().toLowerCase();
+        if (!clean.matches("[a-z0-9_]{2,25}")) return;
+        nick = clean;
+        prefs.edit().putString("nick", nick).apply();
+    }
+
+    private void setVideo(String link) {
+        Matcher m = Pattern.compile("(?:v=|youtu\\.be/|/live/|/video/|^)([A-Za-z0-9_-]{11})(?:[?&/#]|$)")
+                .matcher(link.trim());
+        if (!m.find()) return;
+        prefs.edit().putString("video", link.trim()).apply();
+        youtube.loadUrl("https://www.youtube.com/live_chat?is_popout=1&v=" + Uri.encode(m.group(1)));
+    }
+
+    private interface Answer {
+        void accept(String value);
+    }
+
+    private void ask(String title, String current, Answer answer) {
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setText(current);
+        new AlertDialog.Builder(this).setTitle(title).setView(input)
+                .setPositiveButton("OK", (d, w) -> answer.accept(input.getText().toString()))
+                .setNegativeButton("Отмена", null).show();
+    }
+
+    private LinearLayout column() {
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        return layout;
+    }
+
+    private LinearLayout row(ViewGroup parent) {
+        LinearLayout layout = new LinearLayout(this);
+        parent.addView(layout, new LinearLayout.LayoutParams(-1, -2));
+        return layout;
+    }
+
+    private void button(LinearLayout parent, String text, View.OnClickListener action) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setAllCaps(false);
+        b.setMaxLines(1);
+        b.setOnClickListener(action);
+        parent.addView(b, new LinearLayout.LayoutParams(0, -2, 1));
+    }
+
+    private WebView web() {
+        WebView view = new WebView(this);
+        WebSettings s = view.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        view.setWebViewClient(new WebViewClient());
+        CookieManager.getInstance().setAcceptThirdPartyCookies(view, true);
+        return view;
+    }
+
+    @Override
+    public void onBackPressed() {
+        for (WebView v : new WebView[]{twitch, youtube}) {
+            if (v.isShown() && v.canGoBack()) {
+                v.goBack();
+                return;
+            }
+        }
+        super.onBackPressed();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        CookieManager.getInstance().flush();
+    }
+
+    /** Функции, доступные только локальной странице пульта. */
+    private class Bridge {
+        @JavascriptInterface
+        public String auth(String password, String salt, String challenge) throws Exception {
+            return sha(sha(password + salt) + challenge);
+        }
+
+        private String sha(String text) throws Exception {
+            byte[] hash = MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8));
+            return Base64.encodeToString(hash, Base64.NO_WRAP);
+        }
+
+        @JavascriptInterface
+        @SuppressWarnings("deprecation")
+        public void vibrate() {
+            Vibrator v = (Vibrator) getSystemService(VIBRATOR_SERVICE);
+            if (Build.VERSION.SDK_INT >= 26) {
+                v.vibrate(VibrationEffect.createOneShot(900, VibrationEffect.DEFAULT_AMPLITUDE));
+            } else {
+                v.vibrate(900);
+            }
+        }
+
+        @JavascriptInterface
+        public void nick(String value) {
+            runOnUiThread(() -> {
+                if (nick.isEmpty()) setNick(value);
+            });
+        }
+    }
+}

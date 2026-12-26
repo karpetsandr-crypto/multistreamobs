@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+body{margin:0;padding:10px;background:#18181b;color:#eee;font:16px sans-serif}
+button,input[type=text],input[type=password]{font:inherit;color:#eee;background:#2f2f36;border:0;border-radius:8px;padding:14px;box-sizing:border-box}
+input[type=text],input[type=password]{width:100%;margin-bottom:8px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.wide{grid-column:1/-1}
+.on{background:#b3261e}.sel{background:#6441a5}
+h3{margin:18px 0 8px;font-size:14px;color:#aaa}
+table{width:100%;border-collapse:collapse}td,th{padding:7px 2px;text-align:left;border-bottom:1px solid #333}
+img{width:100%;border-radius:8px;background:#000;min-height:40px}
+.audio{display:grid;grid-template-columns:1fr auto;gap:4px 8px;margin-bottom:10px;align-items:center}
+.audio input{grid-column:1/-1;width:100%}
+#state{margin-bottom:8px;color:#aaa}
+[hidden]{display:none!important}
+</style></head><body>
+<div id="state">Не подключено</div>
+
+<div id="login">
+  <input type="text" id="host" placeholder="IP компьютера, например 192.168.0.10">
+  <input type="text" id="port" placeholder="Порт" value="4455">
+  <input type="password" id="password" placeholder="Пароль WebSocket">
+  <div class="grid"><button class="wide sel" id="connect">Подключиться</button></div>
+</div>
+
+<div id="control" hidden>
+  <div class="grid">
+    <button id="youtube">YouTube</button>
+    <button id="twitch">Twitch</button>
+    <button class="wide sel" id="both">Запустить всё</button>
+    <label class="wide"><input type="checkbox" id="auto"> Twitch вместе с YouTube</label>
+    <button id="record">Запись</button>
+    <button id="replay">Сохранить повтор</button>
+  </div>
+  <h3>Сцены</h3><img id="preview" alt=""><div class="grid" id="scenes"></div>
+  <h3>Звук</h3><div id="audio"></div>
+  <h3></h3><div class="grid"><button class="wide" id="logout">Другой компьютер</button></div>
+</div>
+
+<div id="stats" hidden>
+  <table><thead><tr><th></th><th>YouTube</th><th>Twitch</th></tr></thead><tbody id="rows"></tbody></table>
+  <h3>Компьютер</h3><table id="system"></table>
+  <p id="twitchStatus"></p>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const native = window.Android;
+let ws, tab = 'control', ready = false, timer, nextId = 0, tick = 0, busy = false;
+let main = {}, twitch = null, lastBytes = {}, wasLive = {}, stopping = {};
+const waiting = new Map();
+
+function showTab(name) { tab = name; render(); }
+function render() {
+  $('login').hidden = ready;
+  $('control').hidden = !ready || tab !== 'control';
+  $('stats').hidden = !ready || tab !== 'stats';
+}
+
+async function authString(password, salt, challenge) {
+  if (native) return native.auth(password, salt, challenge);
+  const sha = async t => btoa(String.fromCharCode(...new Uint8Array(
+    await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)))));
+  return sha(await sha(password + salt) + challenge);
+}
+
+function connect() {
+  const host = $('host').value.trim(), port = $('port').value.trim() || '4455';
+  if (!host) return;
+  localStorage.host = host; localStorage.port = port; localStorage.password = $('password').value;
+  disconnect();
+  $('state').textContent = 'Подключаюсь...';
+  const socket = ws = new WebSocket(`ws://${host}:${port}`);
+  socket.onmessage = async e => {
+    const { op, d } = JSON.parse(e.data);
+    if (op === 0) {
+      const identify = { rpcVersion: 1, eventSubscriptions: 0 };
+      if (d.authentication) identify.authentication =
+        await authString($('password').value, d.authentication.salt, d.authentication.challenge);
+      socket.send(JSON.stringify({ op: 1, d: identify }));
+    } else if (op === 2) {
+      ready = true; $('state').textContent = 'Подключено'; render();
+      refresh(); timer = setInterval(refresh, 1000);
+    } else if (op === 7) {
+      const done = waiting.get(d.requestId);
+      waiting.delete(d.requestId);
+      if (done) done(d.requestStatus.result ? (d.responseData || {}) : null, d.requestStatus.comment);
+    }
+  };
+  socket.onclose = e => {
+    if (socket !== ws) return;
+    const lost = ready;
+    disconnect();
+    $('state').textContent = e.code === 4009 ? 'Неверный пароль' : 'Нет связи с OBS';
+    if (lost && native) native.vibrate();
+  };
+}
+
+function disconnect() {
+  clearInterval(timer);
+  if (ws) { const old = ws; ws = null; old.close(); }
+  waiting.forEach(done => done(null)); waiting.clear();
+  ready = busy = false; twitch = null; main = {}; lastBytes = {}; wasLive = {}; stopping = {};
+  render();
+}
+
+// Ответ null означает, что OBS отклонил запрос или связи нет.
+function call(requestType, requestData) {
+  return new Promise(resolve => {
+    if (!ws || ws.readyState !== 1) return resolve(null);
+    const requestId = String(++nextId);
+    waiting.set(requestId, resolve);
+    ws.send(JSON.stringify({ op: 6, d: { requestType, requestId, requestData } }));
+  });
+}
+const vendor = async (requestType, requestData = {}) =>
+  (await call('CallVendorRequest', { vendorName: 'twitch-second', requestType, requestData }))?.responseData ?? null;
+
+function rate(name, bytes) {
+  const now = Date.now(), last = lastBytes[name];
+  lastBytes[name] = { bytes, now };
+  if (!last || bytes < last.bytes || now === last.now) return 0;
+  return Math.round((bytes - last.bytes) * 8 / (now - last.now));
+}
+const clock = s => [s / 3600, s / 60 % 60, s % 60].map(n => String(Math.floor(n)).padStart(2, '0')).join(':');
+const percent = (lost, all) => `${lost || 0} (${all ? (100 * lost / all).toFixed(1) : '0.0'}%)`;
+
+function watchDrop(name, live) {
+  if (wasLive[name] && !live && !stopping[name] && native) native.vibrate();
+  if (!live) stopping[name] = false;
+  wasLive[name] = live;
+}
+
+function table(element, rows) {
+  element.replaceChildren(...rows.map(cells => {
+    const tr = document.createElement('tr');
+    cells.forEach(text => tr.appendChild(document.createElement('td')).textContent = text);
+    return tr;
+  }));
+}
+
+function buttons(box, items) {
+  box.replaceChildren(...items.map(([text, cls, action]) => {
+    const b = document.createElement('button');
+    b.textContent = text; b.className = cls; b.onclick = action;
+    return b;
+  }));
+}
+
+async function refresh() {
+  if (busy || !ready) return;
+  busy = true;
+  try {
+    const [s, v, st, rec, rep, scenes] = await Promise.all([
+      call('GetStreamStatus'), vendor('GetStatus'), call('GetStats'),
+      call('GetRecordStatus'), call('GetReplayBufferStatus'), call('GetSceneList')]);
+    if (!ready) return;
+    main = s || {}; twitch = v;
+    const live = !!main.outputActive, tw = !!v?.active;
+    watchDrop('youtube', live); watchDrop('twitch', tw);
+    if (v?.nick && native) native.nick(v.nick);
+
+    $('youtube').textContent = live ? 'Стоп YouTube' : 'Старт YouTube';
+    $('youtube').classList.toggle('on', live);
+    $('twitch').textContent = !v ? 'Twitch: нет плагина' : tw ? 'Стоп Twitch' : 'Старт Twitch';
+    $('twitch').disabled = $('auto').disabled = !v;
+    $('twitch').classList.toggle('on', tw);
+    $('both').textContent = live || tw ? 'Остановить всё' : 'Запустить всё';
+    $('auto').checked = !!v?.autoStart;
+    $('record').textContent = rec?.outputActive ? 'Стоп запись' : 'Начать запись';
+    $('record').classList.toggle('on', !!rec?.outputActive);
+    $('replay').disabled = !rep?.outputActive;
+
+    const yk = live ? rate('youtube', main.outputBytes) : 0;
+    const tk = tw ? rate('twitch', v.bytes) : 0;
+    const state = (on, re, c) => !on ? 'не в эфире' : re ? 'переподключение' : c > 0.3 ? 'сеть перегружена' : 'в эфире';
+    table($('rows'), [
+      ['Состояние', state(live, main.outputReconnecting, main.outputCongestion), v ? state(tw, v.reconnecting, v.congestion) : 'нет плагина'],
+      ['Время', clock((main.outputDuration || 0) / 1000), clock(v?.seconds || 0)],
+      ['Кбит/с', yk, tk],
+      ['Выпавшие кадры', percent(main.outputSkippedFrames, main.outputTotalFrames), percent(v?.dropped, v?.frames)],
+      ['Отправлено, МБ', ((main.outputBytes || 0) / 1048576).toFixed(1), ((v?.bytes || 0) / 1048576).toFixed(1)]]);
+    if (st) table($('system'), [
+      ['FPS', st.activeFps.toFixed(2)], ['CPU', st.cpuUsage.toFixed(1) + '%'],
+      ['Память OBS, МБ', st.memoryUsage.toFixed(0)],
+      ['Лаги рендера', percent(st.renderSkippedFrames, st.renderTotalFrames)],
+      ['Пропуски кодирования', percent(st.outputSkippedFrames, st.outputTotalFrames)]]);
+    $('twitchStatus').textContent = v?.status ? 'Twitch: ' + v.status : '';
+
+    if (scenes) {
+      const current = scenes.currentProgramSceneName;
+      buttons($('scenes'), [...scenes.scenes].reverse().map(({ sceneName }) =>
+        [sceneName, sceneName === current ? 'sel' : '', () => call('SetCurrentProgramScene', { sceneName })]));
+      if (tab === 'control' && tick % 2 === 0) {
+        const shot = await call('GetSourceScreenshot', { sourceName: current, imageFormat: 'jpg', imageWidth: 480 });
+        if (shot) $('preview').src = shot.imageData;
+      }
+    }
+    if (tick % 3 === 0) await refreshAudio();
+    tick++;
+  } finally { busy = false; }
+}
+
+async function refreshAudio() {
+  if (document.activeElement?.type === 'range') return;
+  const list = await call('GetInputList');
+  if (!list) return;
+  const rows = await Promise.all(list.inputs.map(async ({ inputName }) => {
+    const [m, v] = await Promise.all([call('GetInputMute', { inputName }), call('GetInputVolume', { inputName })]);
+    if (!m || !v) return null; // источник без звука
+    const row = document.createElement('div'); row.className = 'audio';
+    const label = row.appendChild(document.createElement('span')); label.textContent = inputName;
+    const mute = row.appendChild(document.createElement('button'));
+    mute.textContent = m.inputMuted ? 'Выключен' : 'Включён';
+    mute.className = m.inputMuted ? 'on' : '';
+    mute.onclick = async () => { await call('ToggleInputMute', { inputName }); refreshAudio(); };
+    const range = row.appendChild(document.createElement('input'));
+    // Кубический корень даёт ползунок, близкий по ощущению к микшеру OBS.
+    range.type = 'range'; range.min = 0; range.max = 1; range.step = 0.01;
+    range.value = Math.cbrt(v.inputVolumeMul);
+    range.oninput = () => call('SetInputVolume', { inputName, inputVolumeMul: Math.min(1, range.value ** 3) });
+    range.onchange = () => range.blur();
+    return row;
+  }));
+  $('audio').replaceChildren(...rows.filter(Boolean));
+}
+
+async function failed(request) {
+  if (await request === null) $('state').textContent = 'OBS отклонил команду';
+}
+function youtubeToggle() {
+  if (main.outputActive) {
+    if (!confirm(twitch?.autoStart ? 'Остановить YouTube и Twitch?' : 'Остановить YouTube?')) return;
+    stopping.youtube = true; stopping.twitch = !!twitch?.autoStart;
+    failed(call('StopStream'));
+  } else failed(call('StartStream'));
+}
+function twitchToggle() {
+  if (twitch?.active) {
+    if (!confirm('Остановить Twitch?')) return;
+    stopping.twitch = true;
+    failed(vendor('Stop'));
+  } else failed(vendor('Start'));
+}
+function bothToggle() {
+  if (main.outputActive || twitch?.active) {
+    if (!confirm('Остановить обе трансляции?')) return;
+    stopping = { youtube: true, twitch: true };
+    if (main.outputActive) failed(call('StopStream'));
+    if (twitch?.active) failed(vendor('Stop'));
+  } else {
+    failed(call('StartStream'));
+    if (twitch && !twitch.autoStart) failed(vendor('Start'));
+  }
+}
+
+$('connect').onclick = connect;
+$('logout').onclick = () => { disconnect(); $('state').textContent = 'Не подключено'; };
+$('youtube').onclick = youtubeToggle;
+$('twitch').onclick = twitchToggle;
+$('both').onclick = bothToggle;
+$('auto').onchange = () => failed(vendor('SetAuto', { enabled: $('auto').checked }));
+$('record').onclick = () => failed(call('ToggleRecord'));
+$('replay').onclick = () => failed(call('SaveReplayBuffer'));
+
+$('host').value = localStorage.host || '';
+$('port').value = localStorage.port || '4455';
+$('password').value = localStorage.password || '';
+if (localStorage.host) connect();
+</script></body></html>
