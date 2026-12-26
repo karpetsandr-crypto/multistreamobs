@@ -2,7 +2,9 @@ package app.twitchsecond.remote;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.VibrationEffect;
@@ -23,6 +25,8 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 
+import app.twitchsecond.mobile.Mobile;
+
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.regex.Matcher;
@@ -34,6 +38,7 @@ public class MainActivity extends Activity {
     private LinearLayout twitchPage, youtubePage;
     private SharedPreferences prefs;
     private String nick = "";
+    private LinearLayout tabs;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -44,7 +49,7 @@ public class MainActivity extends Activity {
 
         LinearLayout root = column();
         root.setFitsSystemWindows(true);
-        LinearLayout tabs = row(root);
+        root.setBackgroundColor(0xFF131316);
         FrameLayout pages = new FrameLayout(this);
         root.addView(pages, new LinearLayout.LayoutParams(-1, 0, 1));
 
@@ -81,6 +86,9 @@ public class MainActivity extends Activity {
         button(youtubeButtons, "Обновить", v -> youtube.reload());
         pages.addView(youtubePage);
 
+        // Навигация внизу, под большим пальцем.
+        tabs = row(root);
+        tabs.setBackgroundColor(0xFF1F1F25);
         button(tabs, "Пульт", v -> showPanel("control"));
         button(tabs, "Статистика", v -> showPanel("stats"));
         button(tabs, "Twitch", v -> {
@@ -94,6 +102,15 @@ public class MainActivity extends Activity {
 
         setContentView(root);
         show(panel);
+        select(0);
+    }
+
+    private void select(int index) {
+        for (int i = 0; i < tabs.getChildCount(); i++) {
+            Button b = (Button) tabs.getChildAt(i);
+            b.setTextColor(i == index ? 0xFFB190F5 : 0xFF9A9AA5);
+            b.setTypeface(null, i == index ? Typeface.BOLD : Typeface.NORMAL);
+        }
     }
 
     private void showPanel(String tab) {
@@ -163,7 +180,12 @@ public class MainActivity extends Activity {
         b.setText(text);
         b.setAllCaps(false);
         b.setMaxLines(1);
-        b.setOnClickListener(action);
+        b.setBackgroundColor(0x00000000);
+        b.setTextColor(0xFFEEEEEE);
+        b.setOnClickListener(v -> {
+            if (parent == tabs) select(parent.indexOfChild(v));
+            action.onClick(v);
+        });
         parent.addView(b, new LinearLayout.LayoutParams(0, -2, 1));
     }
 
@@ -204,6 +226,28 @@ public class MainActivity extends Activity {
         private String sha(String text) throws Exception {
             byte[] hash = MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8));
             return Base64.encodeToString(hash, Base64.NO_WRAP);
+        }
+
+        /** Запускает встроенный Tailscale и возвращает локальный порт, ведущий на OBS. */
+        @JavascriptInterface
+        public int startRemote() {
+            try {
+                return (int) Mobile.start(getFilesDir().getAbsolutePath());
+            } catch (Exception e) {
+                return -1;
+            }
+        }
+
+        @JavascriptInterface
+        public String remoteStatus() {
+            return Mobile.status();
+        }
+
+        @JavascriptInterface
+        public void remoteLogin(String url) {
+            if (url.startsWith("https://login.tailscale.com/")) {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+            }
         }
 
         @JavascriptInterface

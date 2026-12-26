@@ -1,4 +1,5 @@
 #include "full.h"
+#include "ui.h"
 
 #include <obs-module.h>
 #include <obs-frontend-api.h>
@@ -527,8 +528,7 @@ void load()
 QWidget *build()
 {
 	auto *widget = new QWidget();
-	auto *layout = new QFormLayout(widget);
-	layout->setRowWrapPolicy(QFormLayout::WrapAllRows);
+	auto *layout = new QVBoxLayout(widget);
 	page = widget;
 
 	auto line = [widget](bool secret) {
@@ -537,81 +537,101 @@ QWidget *build()
 			edit->setEchoMode(QLineEdit::Password);
 		return edit;
 	};
-	auto button = [widget, layout](const QString &text, std::function<void()> action) {
+	auto button = [widget](QLayout *into, const QString &text, std::function<void()> action) {
 		auto *b = new QPushButton(text, widget);
 		QObject::connect(b, &QPushButton::clicked, widget, [action] { action(); });
-		layout->addRow(b);
+		into->addWidget(b);
+		return b;
 	};
 	auto text = [widget] {
 		auto *edit = new QPlainTextEdit(widget);
-		edit->setMaximumHeight(120);
+		edit->setMaximumHeight(110);
 		return edit;
 	};
+	auto group = [widget](QFormLayout *&form) {
+		auto *box = new QWidget(widget);
+		form = new QFormLayout(box);
+		form->setContentsMargins(0, 0, 0, 4);
+		form->setRowWrapPolicy(QFormLayout::WrapAllRows);
+		return box;
+	};
 
-	button("Проверить и начать", [] { checklist(); });
-	layout->addRow("Пункты чек-листа (по одному в строке)", ui.manual = text());
+	button(layout, "Проверить и начать", [] { checklist(); })->setObjectName("primary");
 
-	layout->addRow(ui.marks = new QLabel(widget));
+	QFormLayout *marks, *announceForm, *accounts, *items;
+	QWidget *marksBox = group(marks), *announceBox = group(announceForm), *accountsBox = group(accounts),
+		*itemsBox = group(items);
+
 	ui.markText = line(false);
-	layout->addRow("Подпись метки", ui.markText);
-	button("Поставить метку", [] {
+	ui.markText->setPlaceholderText("Подпись (не обязательно)");
+	marks->addRow(ui.markText);
+	button(marks, "Поставить метку", [] {
 		if (fullAddMark(ui.markText->text()))
 			ui.markText->clear();
 		else
 			setStatus("Метки ставятся только во время эфира");
 	});
-	button("Открыть папку отчётов", [] {
+	marks->addRow(ui.marks = new QLabel(widget));
+	button(marks, "Открыть папку отчётов", [] {
 		const QString dir = configFile("reports");
 		os_mkdirs(dir.toUtf8().constData());
 		QDesktopServices::openUrl(QUrl::fromLocalFile(dir));
 	});
 
-	ui.announce = new QCheckBox("Отправлять анонс при старте", widget);
-	layout->addRow(ui.announce);
+	ui.announce = new QCheckBox("Отправлять при старте", widget);
+	announceForm->addRow(ui.announce);
 	ui.delay = new QSpinBox(widget);
 	ui.delay->setRange(10, 600);
-	layout->addRow("Задержка анонса, секунд", ui.delay);
-	layout->addRow("Текст анонса ({title} {game} {twitch} {youtube})", ui.message = text());
-	layout->addRow("Ссылка YouTube (…/@канал/live)", ui.youtube = line(false));
-	layout->addRow("Telegram: токен бота", ui.tgToken = line(true));
-	layout->addRow("Telegram: канал (@имя или ID)", ui.tgChat = line(false));
-	layout->addRow("Discord: адрес вебхука", ui.discord = line(true));
-	layout->addRow("Twitch: Client ID", ui.clientId = line(false));
+	ui.delay->setSuffix(" сек");
+	announceForm->addRow("Задержка", ui.delay);
+	announceForm->addRow("Текст ({title} {game} {twitch} {youtube})", ui.message = text());
+	announceForm->addRow("Ссылка YouTube (…/@канал/live)", ui.youtube = line(false));
+	button(announceForm, "Предпросмотр", [] { announce(false); });
+
+	accounts->addRow("Telegram: токен бота", ui.tgToken = line(true));
+	accounts->addRow("Telegram: канал (@имя или ID)", ui.tgChat = line(false));
+	accounts->addRow("Discord: адрес вебхука", ui.discord = line(true));
+	accounts->addRow("Twitch: Client ID", ui.clientId = line(false));
 	ui.twitch = new QLabel(QFile::exists(configFile("twitch_auth.json")) ? "Вход в Twitch сохранён"
 									      : "Вход в Twitch не выполнен",
 			       widget);
+	ui.twitch->setObjectName("muted");
 	ui.twitch->setWordWrap(true);
 	ui.twitch->setTextInteractionFlags(Qt::TextSelectableByMouse);
-	layout->addRow(ui.twitch);
-	button("Войти в Twitch", [] {
+	accounts->addRow(ui.twitch);
+	button(accounts, "Войти в Twitch", [] {
 		save();
 		login();
 	});
-	button("Предпросмотр анонса", [] { announce(false); });
-	button("Сохранить", [] {
+
+	items->addRow("По одному пункту в строке", ui.manual = text());
+
+	layout->addWidget(uiSection("Метки и отчёты", marksBox, true));
+	layout->addWidget(uiSection("Анонс", announceBox, false));
+	layout->addWidget(uiSection("Telegram, Discord, Twitch", accountsBox, false));
+	layout->addWidget(uiSection("Пункты чек-листа", itemsBox, false));
+	button(layout, "Сохранить", [] {
 		save();
 		setStatus("Настройки сохранены");
 	});
 	ui.status = new QLabel(widget);
 	ui.status->setWordWrap(true);
-	layout->addRow(ui.status);
+	layout->addWidget(ui.status);
+	layout->addStretch();
 	return widget;
 }
 
 } // namespace
 
-void fullInit(const FullHooks &h)
+QWidget *fullInit(const FullHooks &h)
 {
 	hooks = h;
 	curl_global_init(CURL_GLOBAL_DEFAULT);
 	markKey = obs_hotkey_register_frontend("twitch_second.mark", "Twitch Second: поставить метку", onMarkKey,
 					       nullptr);
-	auto *scroll = new QScrollArea();
-	scroll->setWidget(build());
-	scroll->setWidgetResizable(true);
-	scroll->setMinimumWidth(260);
+	auto *scroll = uiScroll(build());
 	load();
-	obs_frontend_add_dock_by_id("twitch_second_helper", "Twitch: помощник", scroll);
+	return scroll;
 }
 
 bool fullAddMark(const QString &label)

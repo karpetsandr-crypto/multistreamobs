@@ -16,6 +16,7 @@ Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
 
 [Files]
 Source: "dist\twitch-second\twitch-second.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "dist\twitch-second\twitch-link.exe"; DestDir: "{app}"; Flags: ignoreversion
 
 [Code]
 function ObsRunning(): Boolean;

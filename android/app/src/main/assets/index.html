@@ -2,27 +2,33 @@
 <html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
-body{margin:0;padding:10px;background:#18181b;color:#eee;font:16px sans-serif}
-button,input[type=text],input[type=password]{font:inherit;color:#eee;background:#2f2f36;border:0;border-radius:8px;padding:14px;box-sizing:border-box}
-input[type=text],input[type=password]{width:100%;margin-bottom:8px}
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+:root{--card:#1f1f25;--line:#2e2e36;--accent:#7b4ddb;--red:#c0392b;--muted:#9a9aa5}
+body{margin:0;padding:0 12px 20px;background:#131316;color:#eee;font:16px/1.35 sans-serif}
+button,input[type=text],input[type=password]{font:inherit;color:#eee;background:#2b2b33;border:0;border-radius:12px;padding:14px;box-sizing:border-box}
+button{min-height:52px}button:active{filter:brightness(1.3)}button:disabled{opacity:.4}
+input[type=text],input[type=password]{width:100%;margin-bottom:10px;background:var(--card);border:1px solid var(--line)}
+input[type=checkbox]{width:20px;height:20px;vertical-align:-4px;accent-color:var(--accent)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .wide{grid-column:1/-1}
-.on{background:#b3261e}.sel{background:#6441a5}
-h3{margin:18px 0 8px;font-size:14px;color:#aaa}
-table{width:100%;border-collapse:collapse}td,th{padding:7px 2px;text-align:left;border-bottom:1px solid #333}
-img{width:100%;border-radius:8px;background:#000;min-height:40px}
-.audio{display:grid;grid-template-columns:1fr auto;gap:4px 8px;margin-bottom:10px;align-items:center}
-.audio input{grid-column:1/-1;width:100%}
-#state{margin-bottom:8px;color:#aaa}
+.on{background:var(--red)}.sel{background:var(--accent);font-weight:bold}
+h3{margin:22px 2px 10px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+table{width:100%;border-collapse:collapse;background:var(--card);border-radius:12px;overflow:hidden}
+td,th{padding:11px 10px;text-align:left;border-bottom:1px solid var(--line)}td:first-child{color:var(--muted)}
+img{width:100%;border-radius:12px;background:#000;min-height:40px;margin-bottom:10px}
+.audio{display:grid;grid-template-columns:1fr auto;gap:6px 10px;margin-bottom:10px;padding:12px;background:var(--card);border-radius:12px;align-items:center}
+.audio input{grid-column:1/-1;width:100%;accent-color:var(--accent)}
+#state{position:sticky;top:0;z-index:1;margin:0 -12px 12px;padding:12px;background:#131316;border-bottom:1px solid var(--line);color:var(--muted);font-size:14px}
 [hidden]{display:none!important}
 </style></head><body>
 <div id="state">Не подключено</div>
 
 <div id="login">
-  <input type="text" id="host" placeholder="IP компьютера, например 192.168.0.10">
+  <input type="text" id="host" placeholder="Домашний IP, например 192.168.0.10">
+  <label><input type="checkbox" id="remote"> Подключаться и из другой сети</label><p></p>
   <input type="text" id="port" placeholder="Порт" value="4455">
   <input type="password" id="password" placeholder="Пароль WebSocket">
-  <div class="grid"><button class="wide sel" id="connect">Подключиться</button></div>
+  <div class="grid"><button class="wide sel" id="connect">Подключиться</button>
+  <button class="wide" id="tsLogin" hidden>Войти в Tailscale</button></div>
 </div>
 
 <div id="control" hidden>
@@ -67,13 +73,25 @@ async function authString(password, salt, challenge) {
   return sha(await sha(password + salt) + challenge);
 }
 
+// Сначала пробуем домашний адрес, потом удалённый.
 function connect() {
-  const host = $('host').value.trim(), port = $('port').value.trim() || '4455';
-  if (!host) return;
-  localStorage.host = host; localStorage.port = port; localStorage.password = $('password').value;
+  const home = $('host').value.trim(), remote = $('remote').checked;
+  const port = $('port').value.trim() || '4455';
+  localStorage.host = home; localStorage.remote = remote ? '1' : '';
+  localStorage.port = port; localStorage.password = $('password').value;
+  const addresses = home ? [[home, port, 'дома', 4000]] : [];
+  // Встроенный Tailscale открывает на телефоне локальный порт, ведущий на ПК.
+  const local = remote && native ? native.startRemote() : 0;
+  if (local > 0) addresses.push(['127.0.0.1', local, 'удалённо', 20000]);
+  if (!addresses.length) return;
   disconnect();
-  $('state').textContent = 'Подключаюсь...';
+  attempt(addresses);
+}
+
+function attempt([[host, port, where, wait], ...rest]) {
+  $('state').textContent = `Подключаюсь (${where})...`;
   const socket = ws = new WebSocket(`ws://${host}:${port}`);
+  const giveUp = setTimeout(() => socket.close(), wait);
   socket.onmessage = async e => {
     const { op, d } = JSON.parse(e.data);
     if (op === 0) {
@@ -82,7 +100,8 @@ function connect() {
         await authString($('password').value, d.authentication.salt, d.authentication.challenge);
       socket.send(JSON.stringify({ op: 1, d: identify }));
     } else if (op === 2) {
-      ready = true; $('state').textContent = 'Подключено'; render();
+      clearTimeout(giveUp);
+      ready = true; $('state').textContent = `Подключено (${where})`; render();
       refresh(); timer = setInterval(refresh, 1000);
     } else if (op === 7) {
       const done = waiting.get(d.requestId);
@@ -91,10 +110,13 @@ function connect() {
     }
   };
   socket.onclose = e => {
+    clearTimeout(giveUp);
     if (socket !== ws) return;
     const lost = ready;
     disconnect();
-    $('state').textContent = e.code === 4009 ? 'Неверный пароль' : 'Нет связи с OBS';
+    if (e.code === 4009) $('state').textContent = 'Неверный пароль';
+    else if (!lost && rest.length) attempt(rest);
+    else $('state').textContent = 'Нет связи с OBS. Проверьте: OBS открыт, ПК не спит, вне дома выполнен вход в Tailscale на ПК и телефоне';
     if (lost && native) native.vibrate();
   };
 }
@@ -260,6 +282,12 @@ function bothToggle() {
 }
 
 $('connect').onclick = connect;
+// Пока не подключены, показываем кнопку входа, если Tailscale его просит.
+setInterval(() => {
+  const [, url] = native && $('remote').checked && !ready ? native.remoteStatus().split('|') : [];
+  $('tsLogin').hidden = !url;
+  $('tsLogin').onclick = () => native.remoteLogin(url);
+}, 2000);
 $('logout').onclick = () => { disconnect(); $('state').textContent = 'Не подключено'; };
 $('youtube').onclick = youtubeToggle;
 $('twitch').onclick = twitchToggle;
@@ -273,7 +301,8 @@ $('mark').onclick = async () => {
 };
 
 $('host').value = localStorage.host || '';
+$('remote').checked = !!localStorage.remote;
 $('port').value = localStorage.port || '4455';
 $('password').value = localStorage.password || '';
-if (localStorage.host) connect();
+if (localStorage.host || localStorage.remote) connect();
 </script></body></html>

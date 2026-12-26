@@ -2,6 +2,7 @@
 #pragma once
 #include <obs.h>
 #include <QString>
+#include <QWidget>
 #include <functional>
 
 struct FullHooks {
@@ -9,7 +10,7 @@ struct FullHooks {
 	std::function<bool()> hasTwitchKey;
 };
 
-void fullInit(const FullHooks &hooks);
+QWidget *fullInit(const FullHooks &hooks); // возвращает вкладку «Помощник»
 void fullTick(obs_output_t *twitch);
 bool fullAddMark(const QString &label); // только из потока интерфейса
 void fullExit();
