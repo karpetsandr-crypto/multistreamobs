@@ -1,0 +1,70 @@
+name: Build plugin
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Download OBS 33.0.3 and Qt
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Get-Checked($url, $file, $hash) {
+            curl.exe -sSfL -o $file $url
+            if ((Get-FileHash $file -Algorithm SHA256).Hash -ne $hash) { throw "Bad checksum: $file" }
+          }
+          Get-Checked https://github.com/obsproject/obs-studio/releases/download/33.0.3/OBS-Studio-33.0.3-Windows-x64.zip obs-bin.zip 18a68c325adbda6f6082d5281021a8d1e35a6432842800618e8690b71925c107
+          Get-Checked https://github.com/obsproject/obs-deps/releases/download/2026-10-23/windows-deps-qt6-2026-10-23-x64.zip qt.zip 78cd7a138464bb6edcdd3b85fcd63a5a7c69e369629963f3bc395bab74fb3f47
+          Expand-Archive obs-bin.zip deps/obs-bin
+          Expand-Archive qt.zip deps/qt
+          git clone -q --depth 1 --branch 33.0.3 https://github.com/obsproject/obs-studio deps/obs-src
+          git clone -q https://github.com/obsproject/obs-browser deps/obs-browser
+          git -C deps/obs-browser checkout -q 08a0ada1d77b7003735823ff07cf1be1fb427ac1
+          git clone -q https://github.com/simd-everywhere/simde deps/simde
+          git -C deps/simde checkout -q 587e10c1bffef68b7d8691f8d35f1dbb7bb2568c
+
+      - name: Create import libraries
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force deps/lib | Out-Null
+          foreach ($name in 'obs', 'obs-frontend-api') {
+            $names = dumpbin /exports "deps/obs-bin/bin/64bit/$name.dll" |
+              ForEach-Object { if ($_ -match '^\s+\d+\s+[0-9A-F]+\s+[0-9A-F]{8}\s+(\S+)') { $Matches[1] } }
+            if (-not $names) { throw "No exports in $name.dll" }
+            @("LIBRARY $name.dll", 'EXPORTS') + $names | Set-Content "deps/lib/$name.def"
+            lib /nologo /machine:x64 "/def:deps/lib/$name.def" "/out:deps/lib/$name.lib"
+            if ($LASTEXITCODE) { throw "lib failed" }
+          }
+
+      - name: Build
+        run: |
+          $root = (Get-Location).Path -replace '\\', '/'
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DCMAKE_PREFIX_PATH=$root/deps/qt" "-DOBS_SRC=$root/deps/obs-src" "-DOBS_BROWSER_SRC=$root/deps/obs-browser" "-DSIMDE_SRC=$root/deps/simde" "-DLIB_DIR=$root/deps/lib"
+          if ($LASTEXITCODE) { exit 1 }
+          cmake --build build --config Release
+          if ($LASTEXITCODE) { exit 1 }
+          New-Item -ItemType Directory -Force dist/twitch-second | Out-Null
+          Copy-Item build/Release/twitch-second.dll dist/twitch-second/
+
+      - name: Make installer
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc installer.iss
+          if ($LASTEXITCODE) { exit 1 }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: twitch-second-setup
+          path: installer/twitch-second-setup.exe
+          if-no-files-found: error
