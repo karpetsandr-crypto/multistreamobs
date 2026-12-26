@@ -70,27 +70,27 @@ public class MainActivity extends Activity {
         LinearLayout twitchButtons = row(twitchPage);
         twitch = web();
         twitchPage.addView(twitch, new LinearLayout.LayoutParams(-1, 0, 1));
-        button(twitchButtons, "Чат", v -> openTwitch("https://www.twitch.tv/popout/%s/chat?darkpopout"));
-        button(twitchButtons, "События",
+        button(twitchButtons, text(R.string.chat), v -> openTwitch("https://www.twitch.tv/popout/%s/chat?darkpopout"));
+        button(twitchButtons, text(R.string.events),
                 v -> openTwitch("https://dashboard.twitch.tv/popout/u/%s/stream-manager/activity-feed"));
-        button(twitchButtons, "Вход", v -> twitch.loadUrl("https://www.twitch.tv/login"));
-        button(twitchButtons, "Ник", v -> ask("Ник на Twitch", nick, this::setNick));
+        button(twitchButtons, text(R.string.sign_in), v -> twitch.loadUrl("https://www.twitch.tv/login"));
+        button(twitchButtons, text(R.string.nick_button), v -> ask(text(R.string.nick_title), nick, this::setNick));
         pages.addView(twitchPage);
 
         youtubePage = column();
         LinearLayout youtubeButtons = row(youtubePage);
         youtube = web();
         youtubePage.addView(youtube, new LinearLayout.LayoutParams(-1, 0, 1));
-        button(youtubeButtons, "Ссылка на эфир",
-                v -> ask("Ссылка на трансляцию YouTube", prefs.getString("video", ""), this::setVideo));
-        button(youtubeButtons, "Обновить", v -> youtube.reload());
+        button(youtubeButtons, text(R.string.video_button),
+                v -> ask(text(R.string.video_title), prefs.getString("video", ""), this::setVideo));
+        button(youtubeButtons, text(R.string.reload), v -> youtube.reload());
         pages.addView(youtubePage);
 
         // Навигация внизу, под большим пальцем.
         tabs = row(root);
         tabs.setBackgroundColor(0xFF1F1F25);
-        button(tabs, "Пульт", v -> showPanel("control"));
-        button(tabs, "Статистика", v -> showPanel("stats"));
+        button(tabs, text(R.string.tab_control), v -> showPanel("control"));
+        button(tabs, text(R.string.tab_stats), v -> showPanel("stats"));
         button(tabs, "Twitch", v -> {
             show(twitchPage);
             if (twitch.getUrl() == null) openTwitch("https://www.twitch.tv/popout/%s/chat?darkpopout");
@@ -103,6 +103,10 @@ public class MainActivity extends Activity {
         setContentView(root);
         show(panel);
         select(0);
+    }
+
+    private String text(int id) {
+        return getString(id);
     }
 
     private void select(int index) {
@@ -126,7 +130,7 @@ public class MainActivity extends Activity {
 
     private void openTwitch(String format) {
         if (nick.isEmpty()) {
-            ask("Ник на Twitch", "", value -> {
+            ask(text(R.string.nick_title), "", value -> {
                 setNick(value);
                 if (!nick.isEmpty()) openTwitch(format);
             });
@@ -160,7 +164,7 @@ public class MainActivity extends Activity {
         input.setText(current);
         new AlertDialog.Builder(this).setTitle(title).setView(input)
                 .setPositiveButton("OK", (d, w) -> answer.accept(input.getText().toString()))
-                .setNegativeButton("Отмена", null).show();
+                .setNegativeButton(text(R.string.cancel), null).show();
     }
 
     private LinearLayout column() {
@@ -246,6 +250,26 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void remoteLogin(String url) {
             if (url.startsWith("https://login.tailscale.com/")) {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+            }
+        }
+
+        @JavascriptInterface
+        public String lang() {
+            return getString(R.string.lang);
+        }
+
+        @JavascriptInterface
+        public String info() {
+            String apk = getResources().getBoolean(R.bool.full_edition) ? "obs-pult-full.apk" : "obs-pult-lite.apk";
+            return "{\"version\":\"" + getString(R.string.version) + "\",\"repo\":\"" + getString(R.string.repo)
+                    + "\",\"apk\":\"" + apk + "\"}";
+        }
+
+        /** Открывает APK из своего репозитория: браузер скачает, Android предложит установить. */
+        @JavascriptInterface
+        public void download(String url) {
+            if (url.startsWith("https://github.com/" + getString(R.string.repo) + "/releases/download/")) {
                 startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
             }
         }

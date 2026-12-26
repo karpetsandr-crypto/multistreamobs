@@ -1,5 +1,6 @@
 #include "full.h"
 #include "ui.h"
+#include "i18n.h"
 
 #include <obs-module.h>
 #include <obs-frontend-api.h>
@@ -207,10 +208,10 @@ void login()
 {
 	const QString clientId = ui.clientId->text().trimmed();
 	if (clientId.isEmpty()) {
-		setStatus("Сначала впишите Client ID");
+		setStatus(T("Twitch.NoClientId"));
 		return;
 	}
-	setStatus("Запрашиваю код у Twitch...");
+	setStatus(T("Twitch.Requesting"));
 	threads.emplace_back([clientId] {
 		const QByteArray body = form({{"client_id", clientId}, {"scopes", ""}});
 		const Reply r = http("https://id.twitch.tv/oauth2/device", &body, "application/x-www-form-urlencoded");
@@ -220,19 +221,19 @@ void login()
 		const QString url = field(d, "verification_uri");
 		obs_data_release(d);
 		if (!r.ok() || device.isEmpty()) {
-			onUi([] { setStatus("Twitch не выдал код. Проверьте Client ID и тип приложения (Public)"); });
+			onUi([] { setStatus(T("Twitch.NoCode")); });
 			return;
 		}
 		onUi([clientId, device, code, url] {
 			QDesktopServices::openUrl(QUrl(url));
-			ui.twitch->setText("Подтвердите в браузере, код: " + code);
+			ui.twitch->setText(T("Twitch.Confirm").arg(code));
 			// Проверяем каждые 5 секунд, не дольше 10 минут.
 			auto *poll = new QTimer(page);
 			auto *tries = new int(0);
 			QObject::connect(poll, &QObject::destroyed, [tries] { delete tries; });
 			QObject::connect(poll, &QTimer::timeout, page, [poll, tries, clientId, device] {
 				if (++*tries > 120) {
-					ui.twitch->setText("Время вышло, нажмите «Войти» ещё раз");
+					ui.twitch->setText(T("Twitch.Timeout"));
 					poll->deleteLater();
 					return;
 				}
@@ -255,7 +256,7 @@ void login()
 					onUi([guard] {
 						if (guard)
 							guard->deleteLater();
-						ui.twitch->setText("Вход в Twitch выполнен");
+						ui.twitch->setText(T("Twitch.Done"));
 					});
 				});
 			});
@@ -302,32 +303,32 @@ QString render(const Announce &a, const QString &title, const QString &game)
 void announce(bool send)
 {
 	const Announce a = readAnnounce();
-	setStatus(send ? "Отправляю анонс..." : "Готовлю предпросмотр...");
+	setStatus(send ? T("Announce.Sending") : T("Announce.Previewing"));
 	threads.emplace_back([a, send] {
 		QString title, game;
 		const bool fromTwitch = channelInfo(a.clientId, title, game);
 		const QString text = render(a, title, game);
 		QStringList result;
 		if (!fromTwitch)
-			result << "название и игру из Twitch получить не удалось";
+			result << T("Announce.NoTwitch");
 		if (send) {
 			if (!a.tgToken.isEmpty() && !a.tgChat.isEmpty()) {
 				const QByteArray body = toJson("chat_id", a.tgChat, "text", text);
 				const Reply r = http("https://api.telegram.org/bot" + a.tgToken + "/sendMessage", &body,
 						     "application/json");
-				result << (r.ok() ? "Telegram: отправлено" : QString("Telegram: ошибка %1").arg(r.code));
+				result << (r.ok() ? T("Announce.Sent").arg("Telegram") : T("Announce.Failed").arg("Telegram").arg(r.code));
 			}
 			if (!a.discord.isEmpty()) {
 				const QByteArray body = toJson("content", text);
 				const Reply r = http(a.discord, &body, "application/json");
-				result << (r.ok() ? "Discord: отправлено" : QString("Discord: ошибка %1").arg(r.code));
+				result << (r.ok() ? T("Announce.Sent").arg("Discord") : T("Announce.Failed").arg("Discord").arg(r.code));
 			}
 		}
-		const QString summary = result.isEmpty() ? QString("Готово") : result.join(", ");
+		const QString summary = result.isEmpty() ? T("Done") : result.join(", ");
 		onUi([send, text, summary] {
-			setStatus("Анонс: " + summary);
+			setStatus(T("Announce.Result").arg(summary));
 			if (!send)
-				QMessageBox::information(page, "Так будет выглядеть анонс", text);
+				QMessageBox::information(page, T("Announce.PreviewTitle"), text);
 		});
 	});
 }
@@ -378,21 +379,21 @@ QString hms(qint64 s)
 QString row(const QString &name, const Totals &t)
 {
 	if (t.firstSecond < 0)
-		return QString("<tr><td>%1</td><td colspan=4>не запускался</td></tr>").arg(name);
+		return QString("<tr><td>%1</td><td colspan=4>%2</td></tr>").arg(name, T("Report.NotStarted"));
 	const qint64 seconds = t.lastSecond - t.firstSecond;
-	return QString("<tr><td>%1</td><td>%2</td><td>%3 Кбит/с</td><td>%4 (%5%)</td><td>%6 МБ</td></tr>")
+	return QString("<tr><td>%1</td><td>%2</td><td>%3</td><td>%4 (%5%)</td><td>%6</td></tr>")
 		.arg(name, hms(seconds))
-		.arg(seconds > 0 ? t.bytes * 8 / 1000 / seconds : 0)
+		.arg(T("Fmt.Kbps").arg(seconds > 0 ? t.bytes * 8 / 1000 / seconds : 0))
 		.arg(t.dropped)
 		.arg(t.frames > 0 ? 100.0 * t.dropped / t.frames : 0.0, 0, 'f', 1)
-		.arg(t.bytes / 1048576.0, 0, 'f', 1);
+		.arg(T("Fmt.MB").arg(t.bytes / 1048576.0, 0, 'f', 1));
 }
 
 void writeReport()
 {
 	// Тайм-коды считаются от начала записи YouTube (или Twitch, если YouTube не запускался).
 	const qint64 zero = session.youtube.firstSecond >= 0 ? session.youtube.firstSecond : 0;
-	QString codes = "00:00:00 Начало\n";
+	QString codes = "00:00:00 " + T("Report.Start") + "\n";
 	for (const Mark &m : session.marks)
 		if (m.second > zero)
 			codes += hms(m.second - zero) + " " + m.label + "\n";
@@ -401,23 +402,21 @@ void writeReport()
 	os_mkdirs(dir.toUtf8().constData());
 	QFile file(dir + "/" + session.started.toString("yyyy-MM-dd_HH-mm-ss") + ".html");
 	if (!file.open(QIODevice::WriteOnly)) {
-		setStatus("Не удалось сохранить отчёт");
+		setStatus(T("Report.Failed"));
 		return;
 	}
-	const QString html =
-		QString("<!DOCTYPE html><meta charset=utf-8><title>Отчёт о стриме</title>"
-			"<style>body{font:16px sans-serif;margin:30px}td,th{border:1px solid #ccc;padding:6px 12px}"
-			"table{border-collapse:collapse}</style><h1>Стрим %1</h1>"
-			"<table><tr><th></th><th>Длительность</th><th>Средний битрейт</th><th>Выпавшие кадры</th>"
-			"<th>Отправлено</th></tr>%2%3</table><p>Лаги рендера за эфир: %4</p>"
-			"<h2>Тайм-коды для YouTube</h2><pre>%5</pre>"
-			"<p>Чтобы YouTube сделал из них главы, нужно не меньше трёх строк с интервалом от 10 секунд.</p>")
-			.arg(session.started.toString("dd.MM.yyyy HH:mm"), row("YouTube", session.youtube),
-			     row("Twitch", session.twitch))
-			.arg(obs_get_lagged_frames() - session.lagged)
-			.arg(codes.toHtmlEscaped());
+	QString html = "<!DOCTYPE html><meta charset=utf-8><title>" + T("Report.Title") +
+		       "</title><style>body{font:16px sans-serif;margin:30px}td,th{border:1px solid #ccc;"
+		       "padding:6px 12px}table{border-collapse:collapse}</style>";
+	html += "<h1>" + T("Report.Heading").arg(session.started.toString("dd.MM.yyyy HH:mm")) + "</h1>";
+	html += "<table><tr><th></th><th>" + T("Report.Duration") + "</th><th>" + T("Report.AvgBitrate") +
+		"</th><th>" + T("Stats.Dropped") + "</th><th>" + T("Stats.Sent") + "</th></tr>";
+	html += row("YouTube", session.youtube) + row("Twitch", session.twitch) + "</table>";
+	html += "<p>" + T("Report.Lag").arg(obs_get_lagged_frames() - session.lagged) + "</p>";
+	html += "<h2>" + T("Report.Codes") + "</h2><pre>" + codes.toHtmlEscaped() + "</pre>";
+	html += "<p>" + T("Report.Chapters") + "</p>";
 	file.write(html.toUtf8());
-	setStatus("Отчёт сохранён");
+	setStatus(T("Report.Saved"));
 }
 
 void updateMarks()
@@ -451,24 +450,24 @@ bool micOn()
 void checklist()
 {
 	QDialog dialog(page);
-	dialog.setWindowTitle("Проверка перед стартом");
+	dialog.setWindowTitle(T("Check.Title"));
 	auto *layout = new QVBoxLayout(&dialog);
 	auto check = [&](bool ok, const QString &text) {
 		layout->addWidget(new QLabel((ok ? "✅ " : "❌ ") + text, &dialog));
 	};
 	obs_source_t *scene = obs_frontend_get_current_scene();
-	check(micOn(), "Микрофон включён");
-	check(scene, QString("Сцена: %1").arg(scene ? obs_source_get_name(scene) : "не выбрана"));
+	check(micOn(), T("Check.Mic"));
+	check(scene, T("Check.Scene").arg(scene ? QString::fromUtf8(obs_source_get_name(scene)) : T("Check.NoScene")));
 	obs_source_release(scene);
-	check(hooks.hasTwitchKey(), "Ключ Twitch вписан");
-	check(obs_frontend_replay_buffer_active(), "Буфер повтора запущен");
+	check(hooks.hasTwitchKey(), T("Check.Key"));
+	check(obs_frontend_replay_buffer_active(), T("Check.Replay"));
 
 	for (const QString &item : ui.manual->toPlainText().split('\n', Qt::SkipEmptyParts))
 		layout->addWidget(new QCheckBox(item, &dialog));
 
 	auto *buttons = new QDialogButtonBox(&dialog);
-	buttons->addButton("Начать трансляцию", QDialogButtonBox::AcceptRole);
-	buttons->addButton("Отмена", QDialogButtonBox::RejectRole);
+	buttons->addButton(T("Check.Start"), QDialogButtonBox::AcceptRole);
+	buttons->addButton(T("Cancel"), QDialogButtonBox::RejectRole);
 	QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
 	QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
 	layout->addWidget(buttons);
@@ -507,8 +506,8 @@ void load()
 	if (!d)
 		d = obs_data_create();
 	obs_data_set_default_string(d, "message",
-				    "🔴 Стрим начался!\n{title}\nИгра: {game}\n\nTwitch: {twitch}\nYouTube: {youtube}");
-	obs_data_set_default_string(d, "manual", "Интернет свободен (загрузки выключены)\nНазвание и категория заполнены");
+				    obs_module_text("Template.Message"));
+	obs_data_set_default_string(d, "manual", obs_module_text("Template.Checklist"));
 	obs_data_set_default_int(d, "delay", 60);
 	ui.clientId->setText(field(d, "clientId"));
 	ui.tgToken->setText(field(d, "tgToken"));
@@ -556,63 +555,63 @@ QWidget *build()
 		return box;
 	};
 
-	button(layout, "Проверить и начать", [] { checklist(); })->setObjectName("primary");
+	button(layout, T("Assist.CheckStart"), [] { checklist(); })->setObjectName("primary");
 
 	QFormLayout *marks, *announceForm, *accounts, *items;
 	QWidget *marksBox = group(marks), *announceBox = group(announceForm), *accountsBox = group(accounts),
 		*itemsBox = group(items);
 
 	ui.markText = line(false);
-	ui.markText->setPlaceholderText("Подпись (не обязательно)");
+	ui.markText->setPlaceholderText(T("Marks.Placeholder"));
 	marks->addRow(ui.markText);
-	button(marks, "Поставить метку", [] {
+	button(marks, T("Marks.Add"), [] {
 		if (fullAddMark(ui.markText->text()))
 			ui.markText->clear();
 		else
-			setStatus("Метки ставятся только во время эфира");
+			setStatus(T("Marks.OnlyLive"));
 	});
 	marks->addRow(ui.marks = new QLabel(widget));
-	button(marks, "Открыть папку отчётов", [] {
+	button(marks, T("Marks.Reports"), [] {
 		const QString dir = configFile("reports");
 		os_mkdirs(dir.toUtf8().constData());
 		QDesktopServices::openUrl(QUrl::fromLocalFile(dir));
 	});
 
-	ui.announce = new QCheckBox("Отправлять при старте", widget);
+	ui.announce = new QCheckBox(T("Announce.OnStart"), widget);
 	announceForm->addRow(ui.announce);
 	ui.delay = new QSpinBox(widget);
 	ui.delay->setRange(10, 600);
-	ui.delay->setSuffix(" сек");
-	announceForm->addRow("Задержка", ui.delay);
-	announceForm->addRow("Текст ({title} {game} {twitch} {youtube})", ui.message = text());
-	announceForm->addRow("Ссылка YouTube (…/@канал/live)", ui.youtube = line(false));
-	button(announceForm, "Предпросмотр", [] { announce(false); });
+	ui.delay->setSuffix(T("Suffix.Sec"));
+	announceForm->addRow(T("Announce.Delay"), ui.delay);
+	announceForm->addRow(T("Announce.Text"), ui.message = text());
+	announceForm->addRow(T("Announce.YouTube"), ui.youtube = line(false));
+	button(announceForm, T("Announce.Preview"), [] { announce(false); });
 
-	accounts->addRow("Telegram: токен бота", ui.tgToken = line(true));
-	accounts->addRow("Telegram: канал (@имя или ID)", ui.tgChat = line(false));
-	accounts->addRow("Discord: адрес вебхука", ui.discord = line(true));
+	accounts->addRow(T("Account.TgToken"), ui.tgToken = line(true));
+	accounts->addRow(T("Account.TgChat"), ui.tgChat = line(false));
+	accounts->addRow(T("Account.Discord"), ui.discord = line(true));
 	accounts->addRow("Twitch: Client ID", ui.clientId = line(false));
-	ui.twitch = new QLabel(QFile::exists(configFile("twitch_auth.json")) ? "Вход в Twitch сохранён"
-									      : "Вход в Twitch не выполнен",
+	ui.twitch = new QLabel(QFile::exists(configFile("twitch_auth.json")) ? T("Twitch.Saved")
+									      : T("Twitch.None"),
 			       widget);
 	ui.twitch->setObjectName("muted");
 	ui.twitch->setWordWrap(true);
 	ui.twitch->setTextInteractionFlags(Qt::TextSelectableByMouse);
 	accounts->addRow(ui.twitch);
-	button(accounts, "Войти в Twitch", [] {
+	button(accounts, T("Twitch.Login"), [] {
 		save();
 		login();
 	});
 
-	items->addRow("По одному пункту в строке", ui.manual = text());
+	items->addRow(T("Check.Items"), ui.manual = text());
 
-	layout->addWidget(uiSection("Метки и отчёты", marksBox, true));
-	layout->addWidget(uiSection("Анонс", announceBox, false));
-	layout->addWidget(uiSection("Telegram, Discord, Twitch", accountsBox, false));
-	layout->addWidget(uiSection("Пункты чек-листа", itemsBox, false));
-	button(layout, "Сохранить", [] {
+	layout->addWidget(uiSection(T("Section.Marks"), marksBox, true));
+	layout->addWidget(uiSection(T("Section.Announce"), announceBox, false));
+	layout->addWidget(uiSection(T("Section.Accounts"), accountsBox, false));
+	layout->addWidget(uiSection(T("Section.Checklist"), itemsBox, false));
+	button(layout, T("Save"), [] {
 		save();
-		setStatus("Настройки сохранены");
+		setStatus(T("Saved"));
 	});
 	ui.status = new QLabel(widget);
 	ui.status->setWordWrap(true);
@@ -627,7 +626,7 @@ QWidget *fullInit(const FullHooks &h)
 {
 	hooks = h;
 	curl_global_init(CURL_GLOBAL_DEFAULT);
-	markKey = obs_hotkey_register_frontend("twitch_second.mark", "Twitch Second: поставить метку", onMarkKey,
+	markKey = obs_hotkey_register_frontend("twitch_second.mark", obs_module_text("Hotkey.Mark"), onMarkKey,
 					       nullptr);
 	auto *scroll = uiScroll(build());
 	load();
@@ -638,7 +637,7 @@ bool fullAddMark(const QString &label)
 {
 	if (!page || !session.live)
 		return false;
-	const QString name = label.trimmed().isEmpty() ? QString("Метка %1").arg(session.marks.size() + 1)
+	const QString name = label.trimmed().isEmpty() ? T("Marks.Default").arg(session.marks.size() + 1)
 						       : label.trimmed().left(80);
 	session.marks.push_back({session.clock.elapsed() / 1000, name});
 	updateMarks();

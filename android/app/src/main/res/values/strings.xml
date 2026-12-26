@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="lang">en</string>
+    <string name="chat">Chat</string>
+    <string name="events">Events</string>
+    <string name="sign_in">Sign in</string>
+    <string name="nick_button">Name</string>
+    <string name="nick_title">Twitch username</string>
+    <string name="video_button">Stream link</string>
+    <string name="video_title">YouTube stream link</string>
+    <string name="reload">Reload</string>
+    <string name="tab_control">Remote</string>
+    <string name="tab_stats">Stats</string>
+    <string name="cancel">Cancel</string>
+</resources>

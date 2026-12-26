@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ru"><head><meta charset="utf-8">
+<html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 :root{--card:#1f1f25;--line:#2e2e36;--accent:#7b4ddb;--red:#c0392b;--muted:#9a9aa5}
@@ -18,45 +18,67 @@ img{width:100%;border-radius:12px;background:#000;min-height:40px;margin-bottom:
 .audio{display:grid;grid-template-columns:1fr auto;gap:6px 10px;margin-bottom:10px;padding:12px;background:var(--card);border-radius:12px;align-items:center}
 .audio input{grid-column:1/-1;width:100%;accent-color:var(--accent)}
 #state{position:sticky;top:0;z-index:1;margin:0 -12px 12px;padding:12px;background:#131316;border-bottom:1px solid var(--line);color:var(--muted);font-size:14px}
+#mic{margin:0 0 12px;padding:12px;background:var(--red);border-radius:12px;font-weight:bold}
+.muted{color:var(--muted);font-size:14px;text-align:center}
 [hidden]{display:none!important}
 </style></head><body>
-<div id="state">Не подключено</div>
+<div id="state" data-t="off"></div>
+<div id="mic" hidden></div>
 
 <div id="login">
-  <input type="text" id="host" placeholder="Домашний IP, например 192.168.0.10">
-  <label><input type="checkbox" id="remote"> Подключаться и из другой сети</label><p></p>
-  <input type="text" id="port" placeholder="Порт" value="4455">
-  <input type="password" id="password" placeholder="Пароль WebSocket">
-  <div class="grid"><button class="wide sel" id="connect">Подключиться</button>
-  <button class="wide" id="tsLogin" hidden>Войти в Tailscale</button></div>
+  <input type="text" id="host" data-p="host">
+  <label><input type="checkbox" id="remote"> <span data-t="remote"></span></label><p></p>
+  <input type="text" id="port" data-p="port" value="4455">
+  <input type="password" id="password" data-p="password">
+  <div class="grid"><button class="wide sel" id="connect" data-t="connect"></button>
+  <button class="wide" id="tsLogin" data-t="tsLogin" hidden></button></div>
 </div>
 
 <div id="control" hidden>
   <div class="grid">
     <button id="youtube">YouTube</button>
     <button id="twitch">Twitch</button>
-    <button class="wide sel" id="both">Запустить всё</button>
-    <label class="wide"><input type="checkbox" id="auto"> Twitch вместе с YouTube</label>
-    <button id="record">Запись</button>
-    <button id="replay">Сохранить повтор</button>
-    <button id="mark" class="wide" hidden>Поставить метку</button>
+    <button class="wide sel" id="both"></button>
+    <label class="wide"><input type="checkbox" id="auto"> <span data-t="auto"></span></label>
+    <button id="record"></button>
+    <button id="replay" data-t="replay"></button>
+    <button id="mark" class="wide" data-t="mark" hidden></button>
   </div>
-  <h3>Сцены</h3><img id="preview" alt=""><div class="grid" id="scenes"></div>
-  <h3>Звук</h3><div id="audio"></div>
-  <h3></h3><div class="grid"><button class="wide" id="logout">Другой компьютер</button></div>
+  <h3 data-t="scenes"></h3><img id="preview" alt=""><div class="grid" id="scenes"></div>
+  <h3 data-t="sound"></h3><div id="audio"></div>
+  <h3></h3><div class="grid"><button class="wide" id="logout" data-t="logout"></button></div>
+</div>
+
+<div id="about">
+  <p class="muted"><span id="version"></span> · by KoHanGL</p>
+  <div class="grid"><button class="wide" id="check" data-t="check"></button>
+  <button class="wide sel" id="update" hidden></button></div>
+  <p class="muted" id="updateState"></p>
 </div>
 
 <div id="stats" hidden>
   <table><thead><tr><th></th><th>YouTube</th><th>Twitch</th></tr></thead><tbody id="rows"></tbody></table>
-  <h3>Компьютер</h3><table id="system"></table>
+  <h3 data-t="computer"></h3><table id="system"></table>
   <p id="twitchStatus"></p>
 </div>
 
 <script>
 const $ = id => document.getElementById(id);
 const native = window.Android;
+const WORDS = {
+  en: {check: "Check for updates", checking: "Checking...", latest: "You have the latest version", install: "Update to {0}", updateFailed: "Could not check for updates", devBuild: "Local build: updates are off", micMuted: "⚠ The microphone is off", micSilent: "⚠ No sound from the microphone for 2 minutes", off: "Not connected", host: "Home IP, e.g. 192.168.0.10", remote: "Also connect from other networks", port: "Port", password: "WebSocket password", connect: "Connect", tsLogin: "Sign in to Tailscale", startAll: "Start all", auto: "Start Twitch together with YouTube", record: "Record", replay: "Save replay", mark: "Add marker", scenes: "Scenes", sound: "Audio", logout: "Other computer", computer: "Computer", home: "home", away: "remote", connecting: "Connecting ({0})...", connected: "Connected ({0})", badPassword: "Wrong password", noLink: "Cannot reach OBS. Check: OBS is open, the PC is awake, and away from home both PC and phone are signed in to Tailscale", stopYt: "Stop YouTube", startYt: "Start YouTube", noPluginTw: "Twitch: no plugin", stopTw: "Stop Twitch", startTw: "Start Twitch", stopAll: "Stop all", stopRec: "Stop recording", offline: "offline", reconnecting: "reconnecting", congested: "congested", live: "live", noPlugin: "no plugin", status: "Status", time: "Time", kbps: "Kbps", dropped: "Dropped frames", sentMb: "Sent, MB", memory: "OBS memory, MB", renderLag: "Render lag", encodeSkip: "Skipped encoding", muted: "Muted", unmuted: "On", rejected: "OBS rejected the command", askStopBothAuto: "Stop YouTube and Twitch?", askStopYt: "Stop YouTube?", askStopTw: "Stop Twitch?", askStopBoth: "Stop both streams?", marked: "Marker added"},
+  ru: {check: "Проверить обновления", checking: "Проверяю...", latest: "У вас последняя версия", install: "Обновить до {0}", updateFailed: "Не удалось проверить обновления", devBuild: "Локальная сборка: обновления отключены", micMuted: "⚠ Микрофон выключен", micSilent: "⚠ Микрофон молчит уже 2 минуты", off: "Не подключено", host: "Домашний IP, например 192.168.0.10", remote: "Подключаться и из другой сети", port: "Порт", password: "Пароль WebSocket", connect: "Подключиться", tsLogin: "Войти в Tailscale", startAll: "Запустить всё", auto: "Twitch вместе с YouTube", record: "Начать запись", replay: "Сохранить повтор", mark: "Поставить метку", scenes: "Сцены", sound: "Звук", logout: "Другой компьютер", computer: "Компьютер", home: "дома", away: "удалённо", connecting: "Подключаюсь ({0})...", connected: "Подключено ({0})", badPassword: "Неверный пароль", noLink: "Нет связи с OBS. Проверьте: OBS открыт, ПК не спит, вне дома выполнен вход в Tailscale на ПК и телефоне", stopYt: "Стоп YouTube", startYt: "Старт YouTube", noPluginTw: "Twitch: нет плагина", stopTw: "Стоп Twitch", startTw: "Старт Twitch", stopAll: "Остановить всё", stopRec: "Стоп запись", offline: "не в эфире", reconnecting: "переподключение", congested: "сеть перегружена", live: "в эфире", noPlugin: "нет плагина", status: "Состояние", time: "Время", kbps: "Кбит/с", dropped: "Выпавшие кадры", sentMb: "Отправлено, МБ", memory: "Память OBS, МБ", renderLag: "Лаги рендера", encodeSkip: "Пропуски кодирования", muted: "Выключен", unmuted: "Включён", rejected: "OBS отклонил команду", askStopBothAuto: "Остановить YouTube и Twitch?", askStopYt: "Остановить YouTube?", askStopTw: "Остановить Twitch?", askStopBoth: "Остановить обе трансляции?", marked: "Метка поставлена"},
+  uk: {check: "Перевірити оновлення", checking: "Перевіряю...", latest: "У вас остання версія", install: "Оновити до {0}", updateFailed: "Не вдалося перевірити оновлення", devBuild: "Локальна збірка: оновлення вимкнені", micMuted: "⚠ Мікрофон вимкнено", micSilent: "⚠ Мікрофон мовчить уже 2 хвилини", off: "Не підключено", host: "Домашня IP, наприклад 192.168.0.10", remote: "Підключатися і з іншої мережі", port: "Порт", password: "Пароль WebSocket", connect: "Підключитися", tsLogin: "Увійти в Tailscale", startAll: "Запустити все", auto: "Twitch разом з YouTube", record: "Почати запис", replay: "Зберегти повтор", mark: "Поставити мітку", scenes: "Сцени", sound: "Звук", logout: "Інший комп’ютер", computer: "Комп’ютер", home: "вдома", away: "віддалено", connecting: "Підключаюся ({0})...", connected: "Підключено ({0})", badPassword: "Неправильний пароль", noLink: "Немає зв’язку з OBS. Перевірте: OBS відкрито, ПК не спить, поза домом виконано вхід у Tailscale на ПК і телефоні", stopYt: "Стоп YouTube", startYt: "Старт YouTube", noPluginTw: "Twitch: немає плагіна", stopTw: "Стоп Twitch", startTw: "Старт Twitch", stopAll: "Зупинити все", stopRec: "Стоп запис", offline: "не в етері", reconnecting: "перепідключення", congested: "мережа перевантажена", live: "в етері", noPlugin: "немає плагіна", status: "Стан", time: "Час", kbps: "Кбіт/с", dropped: "Пропущені кадри", sentMb: "Надіслано, МБ", memory: "Пам’ять OBS, МБ", renderLag: "Лаги рендера", encodeSkip: "Пропуски кодування", muted: "Вимкнено", unmuted: "Увімкнено", rejected: "OBS відхилив команду", askStopBothAuto: "Зупинити YouTube і Twitch?", askStopYt: "Зупинити YouTube?", askStopTw: "Зупинити Twitch?", askStopBoth: "Зупинити обидві трансляції?", marked: "Мітку поставлено"}
+};
+// Язык берётся из настроек телефона, запасной — английский.
+const lang = native ? native.lang() : navigator.language.slice(0, 2);
+const words = WORDS[lang] || WORDS.en;
+const L = (key, value) => words[key].replace('{0}', value);
+document.documentElement.lang = WORDS[lang] ? lang : 'en';
+document.querySelectorAll('[data-t]').forEach(e => e.textContent = L(e.dataset.t));
+document.querySelectorAll('[data-p]').forEach(e => e.placeholder = L(e.dataset.p));
 let ws, tab = 'control', ready = false, timer, nextId = 0, tick = 0, busy = false;
-let main = {}, twitch = null, lastBytes = {}, wasLive = {}, stopping = {};
+let micWas = '', main = {}, twitch = null, lastBytes = {}, wasLive = {}, stopping = {};
 const waiting = new Map();
 
 function showTab(name) { tab = name; render(); }
@@ -64,6 +86,7 @@ function render() {
   $('login').hidden = ready;
   $('control').hidden = !ready || tab !== 'control';
   $('stats').hidden = !ready || tab !== 'stats';
+  $('about').hidden = tab !== 'control';
 }
 
 async function authString(password, salt, challenge) {
@@ -79,17 +102,17 @@ function connect() {
   const port = $('port').value.trim() || '4455';
   localStorage.host = home; localStorage.remote = remote ? '1' : '';
   localStorage.port = port; localStorage.password = $('password').value;
-  const addresses = home ? [[home, port, 'дома', 4000]] : [];
+  const addresses = home ? [[home, port, L('home'), 4000]] : [];
   // Встроенный Tailscale открывает на телефоне локальный порт, ведущий на ПК.
   const local = remote && native ? native.startRemote() : 0;
-  if (local > 0) addresses.push(['127.0.0.1', local, 'удалённо', 20000]);
+  if (local > 0) addresses.push(['127.0.0.1', local, L('away'), 20000]);
   if (!addresses.length) return;
   disconnect();
   attempt(addresses);
 }
 
 function attempt([[host, port, where, wait], ...rest]) {
-  $('state').textContent = `Подключаюсь (${where})...`;
+  $('state').textContent = L('connecting', where);
   const socket = ws = new WebSocket(`ws://${host}:${port}`);
   const giveUp = setTimeout(() => socket.close(), wait);
   socket.onmessage = async e => {
@@ -101,7 +124,7 @@ function attempt([[host, port, where, wait], ...rest]) {
       socket.send(JSON.stringify({ op: 1, d: identify }));
     } else if (op === 2) {
       clearTimeout(giveUp);
-      ready = true; $('state').textContent = `Подключено (${where})`; render();
+      ready = true; $('state').textContent = L('connected', where); render();
       refresh(); timer = setInterval(refresh, 1000);
     } else if (op === 7) {
       const done = waiting.get(d.requestId);
@@ -114,9 +137,9 @@ function attempt([[host, port, where, wait], ...rest]) {
     if (socket !== ws) return;
     const lost = ready;
     disconnect();
-    if (e.code === 4009) $('state').textContent = 'Неверный пароль';
+    if (e.code === 4009) $('state').textContent = L('badPassword');
     else if (!lost && rest.length) attempt(rest);
-    else $('state').textContent = 'Нет связи с OBS. Проверьте: OBS открыт, ПК не спит, вне дома выполнен вход в Tailscale на ПК и телефоне';
+    else $('state').textContent = L('noLink');
     if (lost && native) native.vibrate();
   };
 }
@@ -125,6 +148,7 @@ function disconnect() {
   clearInterval(timer);
   if (ws) { const old = ws; ws = null; old.close(); }
   waiting.forEach(done => done(null)); waiting.clear();
+  $('mic').hidden = true; micWas = '';
   ready = busy = false; twitch = null; main = {}; lastBytes = {}; wasLive = {}; stopping = {};
   render();
 }
@@ -185,14 +209,20 @@ async function refresh() {
     watchDrop('youtube', live); watchDrop('twitch', tw);
     if (v?.nick && native) native.nick(v.nick);
 
-    $('youtube').textContent = live ? 'Стоп YouTube' : 'Старт YouTube';
+    const mic = v?.mic || '';
+    $('mic').hidden = !mic;
+    if (mic) $('mic').textContent = L(mic === 'muted' ? 'micMuted' : 'micSilent');
+    if (mic && mic !== micWas && native) native.vibrate();
+    micWas = mic;
+
+    $('youtube').textContent = live ? L('stopYt') : L('startYt');
     $('youtube').classList.toggle('on', live);
-    $('twitch').textContent = !v ? 'Twitch: нет плагина' : tw ? 'Стоп Twitch' : 'Старт Twitch';
+    $('twitch').textContent = !v ? L('noPluginTw') : tw ? L('stopTw') : L('startTw');
     $('twitch').disabled = $('auto').disabled = !v;
     $('twitch').classList.toggle('on', tw);
-    $('both').textContent = live || tw ? 'Остановить всё' : 'Запустить всё';
+    $('both').textContent = live || tw ? L('stopAll') : L('startAll');
     $('auto').checked = !!v?.autoStart;
-    $('record').textContent = rec?.outputActive ? 'Стоп запись' : 'Начать запись';
+    $('record').textContent = rec?.outputActive ? L('stopRec') : L('record');
     $('record').classList.toggle('on', !!rec?.outputActive);
     $('replay').disabled = !rep?.outputActive;
     $('mark').hidden = !(v?.full && (!native || native.full()));
@@ -200,18 +230,18 @@ async function refresh() {
 
     const yk = live ? rate('youtube', main.outputBytes) : 0;
     const tk = tw ? rate('twitch', v.bytes) : 0;
-    const state = (on, re, c) => !on ? 'не в эфире' : re ? 'переподключение' : c > 0.3 ? 'сеть перегружена' : 'в эфире';
+    const state = (on, re, c) => !on ? L('offline') : re ? L('reconnecting') : c > 0.3 ? L('congested') : L('live');
     table($('rows'), [
-      ['Состояние', state(live, main.outputReconnecting, main.outputCongestion), v ? state(tw, v.reconnecting, v.congestion) : 'нет плагина'],
-      ['Время', clock((main.outputDuration || 0) / 1000), clock(v?.seconds || 0)],
-      ['Кбит/с', yk, tk],
-      ['Выпавшие кадры', percent(main.outputSkippedFrames, main.outputTotalFrames), percent(v?.dropped, v?.frames)],
-      ['Отправлено, МБ', ((main.outputBytes || 0) / 1048576).toFixed(1), ((v?.bytes || 0) / 1048576).toFixed(1)]]);
+      [L('status'), state(live, main.outputReconnecting, main.outputCongestion), v ? state(tw, v.reconnecting, v.congestion) : L('noPlugin')],
+      [L('time'), clock((main.outputDuration || 0) / 1000), clock(v?.seconds || 0)],
+      [L('kbps'), yk, tk],
+      [L('dropped'), percent(main.outputSkippedFrames, main.outputTotalFrames), percent(v?.dropped, v?.frames)],
+      [L('sentMb'), ((main.outputBytes || 0) / 1048576).toFixed(1), ((v?.bytes || 0) / 1048576).toFixed(1)]]);
     if (st) table($('system'), [
       ['FPS', st.activeFps.toFixed(2)], ['CPU', st.cpuUsage.toFixed(1) + '%'],
-      ['Память OBS, МБ', st.memoryUsage.toFixed(0)],
-      ['Лаги рендера', percent(st.renderSkippedFrames, st.renderTotalFrames)],
-      ['Пропуски кодирования', percent(st.outputSkippedFrames, st.outputTotalFrames)]]);
+      [L('memory'), st.memoryUsage.toFixed(0)],
+      [L('renderLag'), percent(st.renderSkippedFrames, st.renderTotalFrames)],
+      [L('encodeSkip'), percent(st.outputSkippedFrames, st.outputTotalFrames)]]);
     $('twitchStatus').textContent = v?.status ? 'Twitch: ' + v.status : '';
 
     if (scenes) {
@@ -238,7 +268,7 @@ async function refreshAudio() {
     const row = document.createElement('div'); row.className = 'audio';
     const label = row.appendChild(document.createElement('span')); label.textContent = inputName;
     const mute = row.appendChild(document.createElement('button'));
-    mute.textContent = m.inputMuted ? 'Выключен' : 'Включён';
+    mute.textContent = m.inputMuted ? L('muted') : L('unmuted');
     mute.className = m.inputMuted ? 'on' : '';
     mute.onclick = async () => { await call('ToggleInputMute', { inputName }); refreshAudio(); };
     const range = row.appendChild(document.createElement('input'));
@@ -253,25 +283,25 @@ async function refreshAudio() {
 }
 
 async function failed(request) {
-  if (await request === null) $('state').textContent = 'OBS отклонил команду';
+  if (await request === null) $('state').textContent = L('rejected');
 }
 function youtubeToggle() {
   if (main.outputActive) {
-    if (!confirm(twitch?.autoStart ? 'Остановить YouTube и Twitch?' : 'Остановить YouTube?')) return;
+    if (!confirm(twitch?.autoStart ? L('askStopBothAuto') : L('askStopYt'))) return;
     stopping.youtube = true; stopping.twitch = !!twitch?.autoStart;
     failed(call('StopStream'));
   } else failed(call('StartStream'));
 }
 function twitchToggle() {
   if (twitch?.active) {
-    if (!confirm('Остановить Twitch?')) return;
+    if (!confirm(L('askStopTw'))) return;
     stopping.twitch = true;
     failed(vendor('Stop'));
   } else failed(vendor('Start'));
 }
 function bothToggle() {
   if (main.outputActive || twitch?.active) {
-    if (!confirm('Остановить обе трансляции?')) return;
+    if (!confirm(L('askStopBoth'))) return;
     stopping = { youtube: true, twitch: true };
     if (main.outputActive) failed(call('StopStream'));
     if (twitch?.active) failed(vendor('Stop'));
@@ -281,6 +311,37 @@ function bothToggle() {
   }
 }
 
+// ---------- Обновление: последний релиз на GitHub ----------
+const info = native && native.info ? JSON.parse(native.info()) : { version: '0.0.0', repo: '', apk: '' };
+const newer = (a, b) => {
+  const x = a.split('.').map(Number), y = b.split('.').map(Number);
+  for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
+  return false;
+};
+async function checkUpdate(manual) {
+  if (!info.repo) { if (manual) $('updateState').textContent = L('devBuild'); return; }
+  if (manual) $('updateState').textContent = L('checking');
+  try {
+    const answer = await fetch(`https://api.github.com/repos/${info.repo}/releases/latest`);
+    if (!answer.ok) throw new Error(answer.status);
+    const release = await answer.json();
+    const version = String(release.tag_name).replace('v', '');
+    const file = release.assets.find(a => a.name === info.apk);
+    const fresh = !!file && newer(version, info.version);
+    $('update').hidden = !fresh;
+    $('updateState').textContent = fresh ? '' : manual ? L('latest') : '';
+    if (fresh) {
+      $('update').textContent = L('install', version);
+      $('update').onclick = () => native.download(file.browser_download_url);
+    }
+  } catch (e) {
+    if (manual) $('updateState').textContent = L('updateFailed');
+  }
+}
+$('version').textContent = info.version;
+$('check').onclick = () => checkUpdate(true);
+checkUpdate(false);
+
 $('connect').onclick = connect;
 // Пока не подключены, показываем кнопку входа, если Tailscale его просит.
 setInterval(() => {
@@ -288,7 +349,7 @@ setInterval(() => {
   $('tsLogin').hidden = !url;
   $('tsLogin').onclick = () => native.remoteLogin(url);
 }, 2000);
-$('logout').onclick = () => { disconnect(); $('state').textContent = 'Не подключено'; };
+$('logout').onclick = () => { disconnect(); $('state').textContent = L('off'); };
 $('youtube').onclick = youtubeToggle;
 $('twitch').onclick = twitchToggle;
 $('both').onclick = bothToggle;
@@ -297,7 +358,7 @@ $('record').onclick = () => failed(call('ToggleRecord'));
 $('replay').onclick = () => failed(call('SaveReplayBuffer'));
 $('mark').onclick = async () => {
   if (await vendor('Mark') === null) failed(null);
-  else $('state').textContent = 'Метка поставлена';
+  else $('state').textContent = L('marked');
 };
 
 $('host').value = localStorage.host || '';

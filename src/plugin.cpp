@@ -6,6 +6,9 @@
 #include <browser-panel.hpp>
 #include "obs-websocket-api.h"
 #include "ui.h"
+#include "i18n.h"
+#include "mic.h"
+#include "update.h"
 #ifdef TSS_FULL
 #include "full.h"
 #endif
@@ -34,6 +37,7 @@
 #include <QVBoxLayout>
 
 OBS_DECLARE_MODULE()
+OBS_MODULE_USE_DEFAULT_LOCALE("twitch-second", "en-US")
 
 namespace {
 
@@ -69,9 +73,9 @@ struct Ui {
 	QLineEdit *nick, *key, *server;
 	QComboBox *encoder, *size, *preset;
 	QSpinBox *vbitrate, *abitrate;
-	QCheckBox *autoStart, *remote;
-	QLabel *status, *remoteStatus;
-	QPushButton *remoteLogin, *toggle;
+	QCheckBox *autoStart, *remote, *micGuard, *autoUpdate;
+	QLabel *status, *remoteStatus, *micWarning;
+	QPushButton *remoteLogin, *toggle, *update;
 } ui;
 
 QPointer<QWidget> settingsPage, chatHost, managerHost;
@@ -112,10 +116,10 @@ void showLink(const QString &state, const QString &url)
 {
 	loginUrl = url;
 	ui.remoteLogin->setVisible(!url.isEmpty());
-	ui.remoteStatus->setText(state == "Running"            ? "Доступ из другой сети: готов"
-				 : state == "NeedsLogin"       ? "Нужен вход в Tailscale (один раз)"
-				 : state == "NeedsMachineAuth" ? "Подтвердите устройство в консоли Tailscale"
-							       : "Подключаюсь к Tailscale...");
+	ui.remoteStatus->setText(state == "Running"            ? T("Link.Ready")
+				 : state == "NeedsLogin"       ? T("Link.NeedsLogin")
+				 : state == "NeedsMachineAuth" ? T("Link.NeedsAuth")
+							       : T("Link.Connecting"));
 }
 
 void applyLink()
@@ -123,7 +127,7 @@ void applyLink()
 	if (!ui.remote->isChecked()) {
 		stopLink();
 		ui.remoteLogin->hide();
-		ui.remoteStatus->setText("Доступ из другой сети выключен");
+		ui.remoteStatus->setText(T("Link.Off"));
 		return;
 	}
 	if (linkProcess)
@@ -144,9 +148,9 @@ void applyLink()
 		}
 	});
 	QObject::connect(linkProcess.data(), &QProcess::errorOccurred, settingsPage,
-			 [] { ui.remoteStatus->setText("Не удалось запустить twitch-link.exe"); });
+			 [] { ui.remoteStatus->setText(T("Link.Failed")); });
 	QObject::connect(linkProcess.data(), &QProcess::finished, settingsPage,
-			 [] { ui.remoteStatus->setText("Помощник доступа остановился. Перезапустите OBS"); });
+			 [] { ui.remoteStatus->setText(T("Link.Stopped")); });
 	showLink("Starting", {});
 	linkProcess->start(program, {"-dir", state});
 }
@@ -168,8 +172,10 @@ void saveSettings()
 	obs_data_set_int(d, "abitrate", ui.abitrate->value());
 	obs_data_set_bool(d, "auto", ui.autoStart->isChecked());
 	obs_data_set_bool(d, "remote", ui.remote->isChecked());
+	obs_data_set_bool(d, "micGuard", ui.micGuard->isChecked());
+	obs_data_set_bool(d, "autoUpdate", ui.autoUpdate->isChecked());
 	if (!obs_data_save_json_safe(d, file, "tmp", "bak"))
-		setStatus("Не удалось сохранить настройки");
+		setStatus(T("Error.Save"));
 
 	obs_data_release(d);
 	bfree(file);
@@ -190,6 +196,8 @@ void loadSettings()
 	obs_data_set_default_int(d, "vbitrate", 6000);
 	obs_data_set_default_int(d, "abitrate", 160);
 	obs_data_set_default_bool(d, "auto", true);
+	obs_data_set_default_bool(d, "micGuard", true);
+	obs_data_set_default_bool(d, "autoUpdate", true);
 
 	ui.nick->setText(obs_data_get_string(d, "nick"));
 	ui.key->setText(obs_data_get_string(d, "key"));
@@ -202,6 +210,8 @@ void loadSettings()
 	ui.abitrate->setValue((int)obs_data_get_int(d, "abitrate"));
 	ui.autoStart->setChecked(obs_data_get_bool(d, "auto"));
 	ui.remote->setChecked(obs_data_get_bool(d, "remote"));
+	ui.micGuard->setChecked(obs_data_get_bool(d, "micGuard"));
+	ui.autoUpdate->setChecked(obs_data_get_bool(d, "autoUpdate"));
 	obs_data_release(d);
 }
 
@@ -210,14 +220,14 @@ void startStream()
 	if (!settingsPage)
 		return;
 	if (stream.active()) {
-		setStatus("Twitch уже запущен");
+		setStatus(T("Status.AlreadyRunning"));
 		return;
 	}
 	const QByteArray key = ui.key->text().trimmed().toUtf8();
 	const QByteArray server = ui.server->text().trimmed().toUtf8();
 	const QByteArray encoder = ui.encoder->currentData().toString().toUtf8();
 	if (key.isEmpty()) {
-		setStatus("Впишите ключ трансляции Twitch");
+		setStatus(T("Status.NoKey"));
 		return;
 	}
 	stream.release();
@@ -252,7 +262,7 @@ void startStream()
 
 	if (!stream.output || !stream.video || !stream.audio || !stream.service) {
 		stream.release();
-		setStatus("Не удалось создать поток. Попробуйте другой энкодер");
+		setStatus(T("Status.CreateFailed"));
 		return;
 	}
 
@@ -270,10 +280,10 @@ void startStream()
 
 	if (obs_output_start(stream.output)) {
 		wanted = true;
-		setStatus("Подключаюсь к Twitch...");
+		setStatus(T("Status.Connecting"));
 	} else {
 		const char *error = obs_output_get_last_error(stream.output);
-		setStatus(QString("Запуск не удался: %1").arg(error ? error : "подробности в журнале OBS"));
+		setStatus(T("Status.StartFailed").arg(error ? QString::fromUtf8(error) : T("Status.SeeLog")));
 	}
 }
 
@@ -282,7 +292,7 @@ void stopStream()
 	wanted = false;
 	if (stream.active()) {
 		obs_output_stop(stream.output);
-		setStatus("Twitch остановлен");
+		setStatus(T("Status.TwitchStopped"));
 	}
 }
 
@@ -291,17 +301,17 @@ void updateStatus()
 	if (!settingsPage || !stream.output || !wanted)
 		return;
 	if (obs_output_reconnecting(stream.output)) {
-		ui.status->setText("Переподключение...");
+		ui.status->setText(T("Status.Reconnecting"));
 		return;
 	}
 	if (stream.active()) {
-		ui.status->setText("В эфире");
+		ui.status->setText(T("Status.Live"));
 		return;
 	}
 	const char *error = obs_output_get_last_error(stream.output);
 	wanted = false;
-	setStatus(QString("Поток оборвался: %1")
-			  .arg(error && *error ? error : "проверьте ключ, сервер и журнал OBS"));
+	setStatus(T("Status.Dropped")
+			  .arg(error && *error ? QString::fromUtf8(error) : T("Status.CheckLog")));
 }
 
 // ---------- Панель статуса ----------
@@ -316,10 +326,10 @@ struct Meter {
 		if (!output || !obs_output_active(output)) {
 			clock.invalidate();
 			sample.invalidate();
-			state->setText("● не в эфире");
+			state->setText(T("Meter.Offline"));
 			state->setStyleSheet("color: gray");
 			time->setText("00:00:00");
-			bitrate->setText("0 Кбит/с");
+			bitrate->setText(T("Fmt.Kbps").arg(0));
 			// Счётчики прошлого эфира остаются на экране, чтобы их можно было посмотреть.
 			return;
 		}
@@ -332,7 +342,7 @@ struct Meter {
 		const qint64 ms = sample.elapsed();
 		if (ms >= 1000) {
 			const uint64_t delta = now >= bytes ? now - bytes : 0;
-			bitrate->setText(QString("%1 Кбит/с").arg(delta * 8 / (uint64_t)ms));
+			bitrate->setText(T("Fmt.Kbps").arg(delta * 8 / (uint64_t)ms));
 			bytes = now;
 			sample.restart();
 		}
@@ -340,10 +350,10 @@ struct Meter {
 		// Цвет по загруженности сети, как квадратик в строке состояния OBS.
 		const float congestion = obs_output_get_congestion(output);
 		if (obs_output_reconnecting(output)) {
-			state->setText("● переподключение");
+			state->setText(T("Meter.Reconnecting"));
 			state->setStyleSheet("color: #e0a000");
 		} else {
-			state->setText("● в эфире");
+			state->setText(T("Meter.Live"));
 			state->setStyleSheet(congestion > 0.8f   ? "color: #e04040"
 					     : congestion > 0.3f ? "color: #e0a000"
 								 : "color: #30b050");
@@ -358,7 +368,7 @@ struct Meter {
 		const int frames = obs_output_get_total_frames(output);
 		const int lost = obs_output_get_frames_dropped(output);
 		dropped->setText(QString("%1 (%2%)").arg(lost).arg(frames > 0 ? 100.0 * lost / frames : 0.0, 0, 'f', 1));
-		total->setText(QString("%1 МБ").arg(now / 1048576.0, 0, 'f', 1));
+		total->setText(T("Fmt.MB").arg(now / 1048576.0, 0, 'f', 1));
 	}
 };
 
@@ -370,7 +380,7 @@ QWidget *makeStatsPage()
 {
 	auto *page = new QWidget();
 	auto *layout = new QVBoxLayout(page);
-	const char *captions[] = {"Время", "Битрейт", "Выпавшие кадры", "Отправлено"};
+	const char *captions[] = {"Stats.Time", "Stats.Bitrate", "Stats.Dropped", "Stats.Sent"};
 
 	for (Meter *m : {&youtubeMeter, &twitchMeter}) {
 		auto *card = new QFrame(page);
@@ -379,11 +389,11 @@ QWidget *makeStatsPage()
 		auto *name = new QLabel(m == &youtubeMeter ? "YouTube" : "Twitch", card);
 		name->setObjectName("big");
 		grid->addWidget(name, 0, 0);
-		m->state = new QLabel("● не в эфире", card);
+		m->state = new QLabel(T("Meter.Offline"), card);
 		grid->addWidget(m->state, 0, 1, Qt::AlignRight);
 		QLabel **cells[] = {&m->time, &m->bitrate, &m->dropped, &m->total};
 		for (int row = 0; row < 4; row++) {
-			auto *caption = new QLabel(captions[row], card);
+			auto *caption = new QLabel(T(captions[row]), card);
 			caption->setObjectName("muted");
 			grid->addWidget(caption, row + 1, 0);
 			*cells[row] = new QLabel("—", card);
@@ -409,18 +419,40 @@ void updateStats()
 	twitchMeter.update(stream.output);
 
 	const bool live = stream.active();
-	ui.toggle->setText(live ? "Остановить Twitch" : "Запустить Twitch");
+	ui.toggle->setText(T(live ? "Button.Stop" : "Button.Start"));
 	if (ui.toggle->property("live").toBool() != live) {
 		ui.toggle->setProperty("live", live);
 		ui.toggle->setStyle(ui.toggle->style()); // перечитать оформление
 	}
 
 	video_t *video = obs_get_video();
-	systemLabel->setText(QString("FPS: %1 · CPU: %2% · лаги рендера: %3 · пропуски кодирования: %4")
+	systemLabel->setText(T("Stats.System")
 				     .arg(obs_get_active_fps(), 0, 'f', 2)
 				     .arg(cpu ? os_cpu_usage_info_query(cpu) : 0.0, 0, 'f', 1)
 				     .arg(obs_get_lagged_frames())
 				     .arg(video ? video_output_get_skipped_frames(video) : 0));
+}
+
+// ---------- Сторож микрофона ----------
+
+MicGuard mic;
+std::string micState; // "", "muted" или "silent" — для телефона
+
+void updateMic()
+{
+	if (!settingsPage)
+		return;
+	const bool live = stream.active() || obs_frontend_streaming_active();
+	const MicGuard::State state = mic.check(live && ui.micGuard->isChecked());
+	const char *next = state == MicGuard::Muted ? "muted" : state == MicGuard::Silent ? "silent" : "";
+	if (micState == next)
+		return;
+	micState = next;
+	if (state != MicGuard::Ok) {
+		ui.micWarning->setText(T(state == MicGuard::Muted ? "Mic.Muted" : "Mic.Silent"));
+		blog(LOG_INFO, "[twitch-second] microphone warning: %s", next);
+	}
+	ui.micWarning->setVisible(state != MicGuard::Ok);
 }
 
 // ---------- Связь с телефоном (через WebSocket-сервер OBS) ----------
@@ -431,7 +463,7 @@ struct Snapshot {
 	bool active = false, reconnecting = false, autoStart = true;
 	long long bytes = 0, frames = 0, dropped = 0, seconds = 0;
 	double congestion = 0;
-	std::string nick, status;
+	std::string nick, status, mic;
 } snapshot;
 std::mutex snapshotLock;
 
@@ -443,6 +475,7 @@ void updateSnapshot()
 	next.autoStart = ui.autoStart->isChecked();
 	next.nick = ui.nick->text().trimmed().toLower().toStdString();
 	next.status = ui.status->text().toStdString();
+	next.mic = micState;
 	if (stream.active()) {
 		next.active = true;
 		next.reconnecting = obs_output_reconnecting(stream.output);
@@ -472,6 +505,7 @@ void onGetStatus(obs_data_t *, obs_data_t *response, void *)
 	obs_data_set_double(response, "congestion", snapshot.congestion);
 	obs_data_set_string(response, "nick", snapshot.nick.c_str());
 	obs_data_set_string(response, "status", snapshot.status.c_str());
+	obs_data_set_string(response, "mic", snapshot.mic.c_str());
 }
 
 template<typename F> void onUiThread(F action)
@@ -511,7 +545,7 @@ void registerRemote()
 {
 	obs_websocket_vendor vendor = obs_websocket_register_vendor("twitch-second");
 	if (!vendor) {
-		blog(LOG_WARNING, "[twitch-second] WebSocket-сервер OBS недоступен, пульт работать не будет");
+		blog(LOG_WARNING, "[twitch-second] OBS WebSocket server is unavailable, the remote will not work");
 		return;
 	}
 	obs_websocket_vendor_register_request(vendor, "GetStatus", onGetStatus, nullptr);
@@ -569,7 +603,7 @@ void initBrowser()
 {
 	cef = obs_browser_init_panel();
 	if (!cef) {
-		setStatus("Браузерные панели недоступны в этой сборке OBS");
+		setStatus(T("Error.NoBrowser"));
 		return;
 	}
 	if (!cef->init_browser())
@@ -612,48 +646,61 @@ QWidget *makeSettingsPage()
 	}
 
 	ui.size = new QComboBox(page);
-	ui.size->addItems({"1920x1080", "1280x720", "Как в OBS"});
+	ui.size->addItems({"1920x1080", "1280x720", T("Size.AsObs")});
 	ui.preset = new QComboBox(page);
 	ui.preset->addItems({"p1", "p2", "p3", "p4", "p5", "p6", "p7"});
 
 	ui.vbitrate = new QSpinBox(page);
 	ui.vbitrate->setRange(1000, 6000);
 	ui.vbitrate->setSingleStep(500);
-	ui.vbitrate->setSuffix(" Кбит/с");
+	ui.vbitrate->setSuffix(T("Suffix.Kbps"));
 	ui.abitrate = new QSpinBox(page);
 	ui.abitrate->setRange(96, 160);
 	ui.abitrate->setSingleStep(32);
-	ui.abitrate->setSuffix(" Кбит/с");
+	ui.abitrate->setSuffix(T("Suffix.Kbps"));
 
-	ui.autoStart = new QCheckBox("Запускать вместе с YouTube", page);
-	ui.status = new QLabel("Остановлен", page);
+	ui.autoStart = new QCheckBox(T("Settings.AutoStart"), page);
+	ui.micGuard = new QCheckBox(T("Settings.MicGuard"), page);
+	ui.status = new QLabel(T("Status.Stopped"), page);
 	ui.status->setWordWrap(true);
 
-	account->addRow("Ник на Twitch", ui.nick);
-	account->addRow("Ключ трансляции", ui.key);
-	quality->addRow("Разрешение", ui.size);
-	quality->addRow("Битрейт видео", ui.vbitrate);
+	account->addRow(T("Settings.Nick"), ui.nick);
+	account->addRow(T("Settings.Key"), ui.key);
+	quality->addRow(T("Settings.Size"), ui.size);
+	quality->addRow(T("Settings.VideoBitrate"), ui.vbitrate);
 	quality->addRow(ui.autoStart);
-	extra->addRow("Энкодер (H.264)", ui.encoder);
-	extra->addRow("Пресет NVENC", ui.preset);
-	extra->addRow("Битрейт аудио", ui.abitrate);
-	extra->addRow("Сервер", ui.server);
+	quality->addRow(ui.micGuard);
+	extra->addRow(T("Settings.Encoder"), ui.encoder);
+	extra->addRow(T("Settings.Preset"), ui.preset);
+	extra->addRow(T("Settings.AudioBitrate"), ui.abitrate);
+	extra->addRow(T("Settings.Server"), ui.server);
 
-	ui.remote = new QCheckBox("Пульт из другой сети", page);
-	ui.remoteStatus = new QLabel("Доступ из другой сети выключен", page);
+	ui.remote = new QCheckBox(T("Settings.Remote"), page);
+	ui.remoteStatus = new QLabel(T("Link.Off"), page);
 	ui.remoteStatus->setObjectName("muted");
 	ui.remoteStatus->setWordWrap(true);
-	ui.remoteLogin = new QPushButton("Войти в Tailscale", page);
+	ui.remoteLogin = new QPushButton(T("Link.Login"), page);
 	ui.remoteLogin->hide();
 	remote->addRow(ui.remote);
 	remote->addRow(ui.remoteStatus);
 	remote->addRow(ui.remoteLogin);
 
-	layout->addWidget(uiSection("Аккаунт", accountBox, true));
-	layout->addWidget(uiSection("Качество и запуск", qualityBox, true));
-	layout->addWidget(uiSection("Пульт на телефоне", remoteBox, false));
-	layout->addWidget(uiSection("Дополнительно", extraBox, false));
-	auto *note = new QLabel("Изменения сохраняются сами. Качество применится при следующем запуске.", page);
+	QWidget *aboutBox = updateInit({[] { return ui.autoUpdate->isChecked(); },
+					[](const QString &version) {
+						if (!ui.update)
+							return;
+						ui.update->setText(T("Update.Install").arg(version));
+						ui.update->setVisible(!version.isEmpty());
+					}});
+	ui.autoUpdate = new QCheckBox(T("Update.Auto"), aboutBox);
+	aboutBox->layout()->addWidget(ui.autoUpdate);
+
+	layout->addWidget(uiSection(T("Section.Account"), accountBox, true));
+	layout->addWidget(uiSection(T("Section.Quality"), qualityBox, true));
+	layout->addWidget(uiSection(T("Section.Remote"), remoteBox, false));
+	layout->addWidget(uiSection(T("Section.Advanced"), extraBox, false));
+	layout->addWidget(uiSection(T("Section.About"), aboutBox, false));
+	auto *note = new QLabel(T("Settings.Note"), page);
 	note->setObjectName("muted");
 	note->setWordWrap(true);
 	layout->addWidget(note);
@@ -681,6 +728,8 @@ void connectAutosave(QWidget *page)
 	for (QSpinBox *box : {ui.vbitrate, ui.abitrate})
 		QObject::connect(box, &QSpinBox::editingFinished, page, [] { saveSettings(); });
 	QObject::connect(ui.autoStart, &QCheckBox::clicked, page, [] { saveSettings(); });
+	QObject::connect(ui.micGuard, &QCheckBox::clicked, page, [] { saveSettings(); });
+	QObject::connect(ui.autoUpdate, &QCheckBox::clicked, page, [] { saveSettings(); });
 }
 
 QWidget *makeBrowserHost()
@@ -688,7 +737,7 @@ QWidget *makeBrowserHost()
 	auto *host = new QWidget();
 	auto *layout = new QVBoxLayout(host);
 	layout->setContentsMargins(0, 0, 0, 0);
-	auto *hint = new QLabel("Впишите ник в вкладке «Настройки»", host);
+	auto *hint = new QLabel(T("Hint.Nick"), host);
 	hint->setWordWrap(true);
 	layout->addWidget(hint);
 	host->setMinimumSize(200, 200);
@@ -700,8 +749,10 @@ void onEvent(enum obs_frontend_event event, void *)
 	switch (event) {
 	case OBS_FRONTEND_EVENT_FINISHED_LOADING:
 		initBrowser();
-		if (settingsPage)
+		if (settingsPage) {
 			applyLink();
+			updateCheck(false);
+		}
 		break;
 	case OBS_FRONTEND_EVENT_STREAMING_STARTED:
 		if (settingsPage && ui.autoStart->isChecked())
@@ -723,6 +774,8 @@ void onEvent(enum obs_frontend_event event, void *)
 			cpu = nullptr;
 		}
 		stopLink();
+		updateStop();
+		mic.release();
 		stream.release();
 		closeViews();
 		if (cookies) {
@@ -730,6 +783,7 @@ void onEvent(enum obs_frontend_event event, void *)
 			delete cookies;
 			cookies = nullptr;
 		}
+		updateOnExit(); // последним: настройки сохранены, поток и помощник остановлены
 		break;
 	default:
 		break;
@@ -764,7 +818,7 @@ void obs_module_post_load(void)
 	auto *layout = new QVBoxLayout(panel);
 	layout->setContentsMargins(8, 8, 8, 8);
 
-	ui.toggle = new QPushButton("Запустить Twitch", panel);
+	ui.toggle = new QPushButton(T("Button.Start"), panel);
 	ui.toggle->setObjectName("primary");
 	QObject::connect(ui.toggle, &QPushButton::clicked, panel, [] {
 		if (stream.active()) {
@@ -776,22 +830,32 @@ void obs_module_post_load(void)
 	});
 	layout->addWidget(ui.toggle);
 	layout->addWidget(ui.status);
+	ui.update = new QPushButton(panel);
+	ui.update->hide();
+	QObject::connect(ui.update, &QPushButton::clicked, panel, [] { updateStart(); });
+	layout->addWidget(ui.update);
+	ui.micWarning = new QLabel(panel);
+	ui.micWarning->setObjectName("warning");
+	ui.micWarning->setWordWrap(true);
+	ui.micWarning->hide();
+	layout->addWidget(ui.micWarning);
 
 	auto *tabs = new QTabWidget(panel);
 	tabs->setDocumentMode(true);
 	tabs->setUsesScrollButtons(false);
 	layout->addWidget(tabs);
-	tabs->addTab(uiScroll(statsPage), "Статус");
-	tabs->addTab(managerHost, "Менеджер");
-	tabs->addTab(uiScroll(page), "Настройки");
+	tabs->addTab(uiScroll(statsPage), T("Tab.Status"));
+	tabs->addTab(managerHost, T("Tab.Manager"));
+	tabs->addTab(uiScroll(page), T("Tab.Settings"));
 
-	obs_frontend_add_dock_by_id("twitch_second_main", "Twitch: управление", panel);
-	obs_frontend_add_dock_by_id("twitch_second_chat", "Twitch: чат", chatHost);
+	obs_frontend_add_dock_by_id("twitch_second_main", obs_module_text("Dock.Main"), panel);
+	obs_frontend_add_dock_by_id("twitch_second_chat", obs_module_text("Dock.Chat"), chatHost);
 
 	timer = new QTimer(page);
 	QObject::connect(timer, &QTimer::timeout, page, [] {
 		updateStatus();
 		updateStats();
+		updateMic();
 		updateSnapshot();
 #ifdef TSS_FULL
 		fullTick(stream.output);
@@ -803,7 +867,7 @@ void obs_module_post_load(void)
 	tabs->insertTab(2,
 			fullInit({[] { return ui.nick->text().trimmed().toLower(); },
 				  [] { return !ui.key->text().trimmed().isEmpty(); }}),
-			"Помощник");
+			T("Tab.Assistant"));
 #endif
 }
 

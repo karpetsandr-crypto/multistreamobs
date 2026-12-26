@@ -7,20 +7,36 @@ android {
         applicationId 'app.twitchsecond.remote'
         minSdk 24
         targetSdk 34
-        versionCode 1
-        versionName '1.0'
+        // Номер и репозиторий передаёт сборка на GitHub, они нужны для проверки обновлений
+        def build = (project.findProperty('tssBuild') ?: '1') as int
+        versionCode build
+        versionName "1.2.$build"
+        resValue 'string', 'repo', project.findProperty('tssRepo') ?: ''
+        resValue 'string', 'version', "1.2.$build"
+    }
+    // Постоянный ключ из секретов GitHub: без него новая версия не установится поверх старой
+    def keystore = System.getenv('TSS_KEYSTORE')
+    if (keystore) {
+        signingConfigs {
+            debug {
+                storeFile file(keystore)
+                storePassword System.getenv('TSS_KEYSTORE_PASSWORD')
+                keyAlias 'twitch-second'
+                keyPassword System.getenv('TSS_KEYSTORE_PASSWORD')
+            }
+        }
     }
     flavorDimensions 'edition'
     productFlavors {
         lite {
             dimension 'edition'
-            resValue 'string', 'app_name', 'OBS Пульт Лайт'
+            resValue 'string', 'app_name', 'OBS Remote Lite'
             resValue 'bool', 'full_edition', 'false'
         }
         full {
             dimension 'edition'
             applicationIdSuffix '.full'
-            resValue 'string', 'app_name', 'OBS Пульт'
+            resValue 'string', 'app_name', 'OBS Remote'
             resValue 'bool', 'full_edition', 'true'
         }
     }

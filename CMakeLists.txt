@@ -13,7 +13,23 @@ endforeach()
 
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets)
 
-add_library(twitch-second MODULE src/plugin.cpp)
+# Версия и репозиторий приходят из сборки на GitHub и нужны для обновлений
+if(NOT TSS_VERSION)
+  set(TSS_VERSION "0.0.0")
+endif()
+option(TSS_FULL "Полная версия" OFF)
+set(TSS_EDITION lite)
+if(TSS_FULL)
+  set(TSS_EDITION full)
+endif()
+if(NOT DEPS_DIR)
+  message(FATAL_ERROR "Не задан DEPS_DIR")
+endif()
+configure_file(src/version.h.in "${CMAKE_BINARY_DIR}/generated/version.h" @ONLY)
+
+add_library(twitch-second MODULE src/plugin.cpp src/update.cpp)
+target_include_directories(twitch-second PRIVATE "${CMAKE_BINARY_DIR}/generated" "${DEPS_DIR}/include")
+target_link_libraries(twitch-second PRIVATE "${DEPS_DIR}/lib/libcurl_imp.lib" shell32)
 target_include_directories(twitch-second PRIVATE
   stub "${OBS_SRC}/libobs" "${OBS_SRC}/frontend/api" "${OBS_BROWSER_SRC}/panel" "${SIMDE_SRC}")
 target_link_libraries(twitch-second PRIVATE
@@ -22,13 +38,7 @@ target_compile_options(twitch-second PRIVATE /utf-8)
 target_compile_definitions(twitch-second PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 
 # Полная версия: чек-лист, анонс, метки, отчёт
-option(TSS_FULL "Полная версия" OFF)
 if(TSS_FULL)
-  if(NOT DEPS_DIR)
-    message(FATAL_ERROR "Не задан DEPS_DIR")
-  endif()
   target_sources(twitch-second PRIVATE src/full.cpp)
   target_compile_definitions(twitch-second PRIVATE TSS_FULL)
-  target_include_directories(twitch-second PRIVATE "${DEPS_DIR}/include")
-  target_link_libraries(twitch-second PRIVATE "${DEPS_DIR}/lib/libcurl_imp.lib")
 endif()

@@ -19,6 +19,7 @@ inline QString uiStyle()
 	       "QTabBar::tab { padding: 7px 7px; border: none; border-bottom: 2px solid transparent; }"
 	       "QTabBar::tab:selected { border-bottom: 2px solid #9b72ff; font-weight: bold; }"
 	       "QLabel#muted { color: gray; }"
+	       "QLabel#warning { background: #c0392b; color: white; font-weight: bold; padding: 7px; border-radius: 6px; }"
 	       "QLabel#big { font-size: 18px; font-weight: bold; }";
 }
 

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="lang">ru</string>
+    <string name="chat">Чат</string>
+    <string name="events">События</string>
+    <string name="sign_in">Вход</string>
+    <string name="nick_button">Ник</string>
+    <string name="nick_title">Ник на Twitch</string>
+    <string name="video_button">Ссылка на эфир</string>
+    <string name="video_title">Ссылка на трансляцию YouTube</string>
+    <string name="reload">Обновить</string>
+    <string name="tab_control">Пульт</string>
+    <string name="tab_stats">Статистика</string>
+    <string name="cancel">Отмена</string>
+</resources>

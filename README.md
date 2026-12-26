@@ -1,101 +1,120 @@
-# Twitch Second Stream для OBS
+# Twitch Second Stream for OBS
 
-Стрим на YouTube и Twitch одновременно из одного OBS, с отдельными настройками для Twitch
-и пультом на Android-телефоне.
+**English** · [Русский](README.ru.md)
 
-> ⚠️ **Ранняя версия.** Проект ещё не проверен в реальных эфирах. Перед настоящим стримом сделайте
-> тестовый запуск. Об ошибках пишите в Issues (без ключей, токенов и паролей).
+Stream to YouTube and Twitch at the same time from one OBS, with separate settings for Twitch
+and an Android remote.
 
-## Возможности
+> ⚠️ **Early version.** It has not been tested in real broadcasts yet. Do a test run before an actual
+> stream. Report problems in Issues (without keys, tokens or passwords).
+
+## Features
 
 | | Lite | Full |
 |---|:---:|:---:|
-| Второй поток на Twitch со своим битрейтом и разрешением | ✅ | ✅ |
-| Старт и остановка вместе с трансляцией YouTube | ✅ | ✅ |
-| Чат и менеджер Twitch внутри OBS | ✅ | ✅ |
-| Статистика обоих эфиров | ✅ | ✅ |
-| Пульт на Android, в том числе из другой сети | ✅ | ✅ |
-| Чек-лист перед стартом | | ✅ |
-| Анонс в Telegram и Discord с названием и игрой из Twitch | | ✅ |
-| Метки, тайм-коды и отчёт после эфира | | ✅ |
+| Second stream to Twitch with its own bitrate and resolution | ✅ | ✅ |
+| Starts and stops together with the YouTube stream | ✅ | ✅ |
+| Twitch chat and stream manager inside OBS | ✅ | ✅ |
+| Statistics for both streams | ✅ | ✅ |
+| Android remote, also from other networks | ✅ | ✅ |
+| Warning about a muted or silent microphone, in OBS and on the phone | ✅ | ✅ |
+| Update check and one-click update | ✅ | ✅ |
+| English, Russian and Ukrainian interface | ✅ | ✅ |
+| Pre-start checklist | | ✅ |
+| Telegram and Discord announcement with title and game from Twitch | | ✅ |
+| Markers, timecodes and a post-stream report | | ✅ |
 
-Основные настройки OBS (для YouTube) плагин не меняет.
+Your main OBS settings (for YouTube) are not changed.
 
-## Требования
+## Requirements
 
 - Windows 10/11 x64, **OBS Studio 33.0.3**
-- Видеокарта с аппаратным кодированием H.264 (рекомендуется NVIDIA NVENC) или мощный процессор (x264)
-- Отдача интернета с запасом на два потока
-- Android 7.0 или новее (для пульта)
+- A GPU with hardware H.264 encoding (NVIDIA NVENC recommended) or a powerful CPU (x264)
+- Upload speed with headroom for two streams
+- Android 7.0 or newer (for the remote)
 
-## Установка
+## Install
 
-Всё нужное лежит в разделе **Releases**. Компилировать ничего не надо.
+Everything is in **Releases**; nothing to compile.
 
-1. Закройте OBS.
-2. Запустите **один** установщик: `twitch-second-lite-setup.exe` или `twitch-second-full-setup.exe`.
-   Он не подписан: в предупреждении Windows нажмите «Подробнее» → «Выполнить в любом случае».
-3. Отключите другие мультистрим-плагины, чтобы Twitch не получал два потока.
-4. В OBS откройте «Док-панели» и включите **«Twitch: управление»** и **«Twitch: чат»**.
+1. Close OBS.
+2. Run **one** installer: `twitch-second-lite-setup.exe` or `twitch-second-full-setup.exe`.
+   It is not signed: in the Windows warning choose "More info" → "Run anyway".
+3. Disable other multistream plugins so Twitch does not get two streams.
+4. In OBS open the "Docks" menu and enable **"Twitch: control"** and **"Twitch: chat"**.
 
-**Обновление:** закройте OBS и запустите новый установщик поверх. Настройки сохранятся.
+**Updates:** the plugin checks Releases when OBS starts. With "Update automatically" (Settings → About and updates) it downloads the new version and installs it after you close OBS; Windows will ask for permission. Settings are kept.
 
-## Настройка
+## Setup
 
-На вкладке **«Настройки»** впишите ник Twitch и ключ трансляции (Twitch → Настройки → Трансляция).
-Изменения сохраняются сами. Войдите в Twitch в чате и на вкладке «Менеджер».
+On the **Settings** tab enter your Twitch username and stream key (Twitch → Settings → Stream).
+Changes are saved automatically. Sign in to Twitch in the chat and on the Manager tab.
 
-По умолчанию: H.264, 1920×1080, 6000 Кбит/с CBR, ключевой кадр 2 секунды, FPS как в OBS.
-Кнопка «Запустить Twitch» начинает **настоящий эфир**.
+Defaults: H.264, 1920×1080, 6000 Kbps CBR, 2-second keyframes, same FPS as OBS.
+The "Start Twitch" button starts a **real broadcast**.
 
-Соблюдайте [правила Twitch об одновременных трансляциях](https://help.twitch.tv/s/article/simulcasting-guidelines).
+Follow the [Twitch simulcasting guidelines](https://help.twitch.tv/s/article/simulcasting-guidelines).
 
-## Пульт на Android
+The plugin language follows OBS, the remote follows the phone, and the installer lets you choose.
+English is used for other languages.
 
-1. Установите из Releases `obs-pult-lite.apk` или `obs-pult-full.apk`.
-2. В OBS: «Сервис» → «Настройки сервера WebSocket» → включите сервер и аутентификацию.
-3. Впишите в приложении IP компьютера, порт (обычно 4455) и пароль из «Показать сведения о подключении».
-4. Если нет связи, разрешите OBS в брандмауэре Windows для частной сети.
+## Android remote
 
-**Обновление APK:** пока у каждой сборки свой ключ подписи, поэтому старую версию нужно удалить.
+1. Install `obs-pult-lite.apk` or `obs-pult-full.apk` from Releases.
+2. In OBS: "Tools" → "WebSocket Server Settings" → enable the server and authentication.
+3. In the app enter the PC's IP, port (usually 4455) and password from "Show Connect Info".
+4. If it cannot connect, allow OBS through Windows Firewall on private networks.
 
-### Из другой сети
+**APK updates:** the app checks Releases on start and offers an "Update to …" button. Installing over the old version needs a permanent signing key (see below); Android will ask you to allow installs from your browser.
 
-Tailscale встроен, отдельно устанавливать его не нужно.
+### From another network
 
-1. На ПК: вкладка «Настройки» → «Пульт на телефоне» → «Пульт из другой сети» → «Войти в Tailscale».
-2. В приложении: «Подключаться и из другой сети» → «Подключиться» → «Войти в Tailscale».
-3. Оба раза используйте **один** аккаунт.
+Tailscale is built in; you do not need to install it separately.
 
-OBS должен быть открыт, а компьютер не должен спать. Вход со временем истекает, тогда повторите его.
-**Не открывайте порт 4455 в роутере.**
+1. On the PC: Settings tab → "Phone remote" → "Remote from other networks" → "Sign in to Tailscale".
+2. In the app: "Also connect from other networks" → "Connect" → "Sign in to Tailscale".
+3. Use the **same** account both times.
 
-## Полная версия: вкладка «Помощник»
+If sign-in shows `device with nodekey ... already exists`, remove `obs-pc` / `obs-phone` in the
+[Tailscale console](https://login.tailscale.com/admin/machines), then delete the folder
+`%APPDATA%\obs-studio\plugin_config\twitch-second\tailscale` (on the PC, with OBS closed) or clear the
+app data (on the phone), and sign in again.
 
-- **Вход в Twitch** (нужен для названия и игры в анонсе): на <https://dev.twitch.tv/console/apps>
-  создайте приложение (Redirect URL `http://localhost`, тип `Public`), вставьте Client ID и нажмите
-  «Войти в Twitch». Client Secret не нужен.
-- **Telegram:** создайте бота через @BotFather и сделайте его администратором канала.
-- **Discord:** настройки канала → Интеграции → Вебхуки.
-- **Метки:** кнопка в OBS или на телефоне, либо горячая клавиша (Настройки → Горячие клавиши).
-- **Отчёт** с тайм-кодами создаётся после окончания эфира.
+OBS must be open and the PC awake. The sign-in expires after a while; repeat it then.
+**Do not forward port 4455 on your router.**
 
-## Где хранятся секреты
+## Full version: the Assistant tab
 
-В `%APPDATA%\obs-studio\plugin_config\twitch-second\` **открытым текстом** лежат ключ трансляции,
-токены, вебхук и ключи узла Tailscale. Не отправляйте эту папку никому и не добавляйте в репозиторий.
+- **Twitch sign-in** (for the title and game in announcements): create an application at
+  <https://dev.twitch.tv/console/apps> (Redirect URL `http://localhost`, type `Public`), paste the
+  Client ID and press "Sign in to Twitch". No Client Secret is needed.
+- **Telegram:** create a bot with @BotFather and make it an admin of your channel.
+- **Discord:** channel settings → Integrations → Webhooks.
+- **Markers:** button in OBS or on the phone, or a hotkey (Settings → Hotkeys).
+- A **report** with timecodes is created after the stream ends.
 
-## Сборка из исходников
+## Where secrets are stored
 
-Сборка идёт в GitHub Actions (`.github/workflows/build.yml`) при каждом изменении в репозитории
-и при успехе публикует релиз с установщиками и APK.
+`%APPDATA%\obs-studio\plugin_config\twitch-second\` holds the stream key, tokens, webhook and Tailscale
+node keys **in plain text**. Never share this folder or commit it.
 
-| Папка | Содержимое |
+## Building from source
+
+GitHub Actions (`.github/workflows/build.yml`) builds on every push and, if it succeeds, publishes a
+release with the installers and APKs.
+
+| Folder | Contents |
 |---|---|
-| `src/` | плагин OBS (C++, Qt) |
-| `android/` | приложение-пульт |
-| `link/` | встроенный Tailscale (Go) |
+| `src/` | OBS plugin (C++, Qt) |
+| `data/locale/` | plugin translations |
+| `android/` | remote app |
+| `link/` | built-in Tailscale (Go) |
 
-## Лицензия
+### APK signing key
 
-GPL-2.0, см. [LICENSE](LICENSE). Проект не связан с OBS Project, Twitch, YouTube и Tailscale.
+Add the repository secrets `ANDROID_KEYSTORE_BASE64` and `ANDROID_KEYSTORE_PASSWORD`
+(Settings → Secrets and variables → Actions). The key alias is `twitch-second`. Never commit the key.
+
+## License
+
+By **KoHanGL**. GPL-2.0, see [LICENSE](LICENSE). Not affiliated with OBS Project, Twitch, YouTube or Tailscale.

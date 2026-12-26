@@ -1,0 +1,4 @@
+#pragma once
+#define TSS_VERSION "@TSS_VERSION@"
+#define TSS_REPO "@TSS_REPO@"
+#define TSS_EDITION "@TSS_EDITION@"
