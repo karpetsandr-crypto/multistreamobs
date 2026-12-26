@@ -7,6 +7,10 @@ on:
 jobs:
   windows:
     runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: [lite, full]
     defaults:
       run:
         shell: pwsh
@@ -24,6 +28,8 @@ jobs:
           }
           Get-Checked https://github.com/obsproject/obs-studio/releases/download/33.0.3/OBS-Studio-33.0.3-Windows-x64.zip obs-bin.zip 18a68c325adbda6f6082d5281021a8d1e35a6432842800618e8690b71925c107
           Get-Checked https://github.com/obsproject/obs-deps/releases/download/2026-10-23/windows-deps-qt6-2026-10-23-x64.zip qt.zip 78cd7a138464bb6edcdd3b85fcd63a5a7c69e369629963f3bc395bab74fb3f47
+          Get-Checked https://github.com/obsproject/obs-deps/releases/download/2026-10-23/windows-deps-2026-10-23-x64.zip deps.zip 7508972a867a0ef68c26cd8bdba61fd999edd0a92fa9eb9585774de9bf51bfbe
+          Expand-Archive deps.zip deps/obs-deps
           Expand-Archive obs-bin.zip deps/obs-bin
           Expand-Archive qt.zip deps/qt
           git clone -q --depth 1 --branch 33.0.3 https://github.com/obsproject/obs-studio deps/obs-src
@@ -48,7 +54,7 @@ jobs:
       - name: Build
         run: |
           $root = (Get-Location).Path -replace '\\', '/'
-          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DCMAKE_PREFIX_PATH=$root/deps/qt" "-DOBS_SRC=$root/deps/obs-src" "-DOBS_BROWSER_SRC=$root/deps/obs-browser" "-DSIMDE_SRC=$root/deps/simde" "-DLIB_DIR=$root/deps/lib"
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DCMAKE_PREFIX_PATH=$root/deps/qt" "-DOBS_SRC=$root/deps/obs-src" "-DOBS_BROWSER_SRC=$root/deps/obs-browser" "-DSIMDE_SRC=$root/deps/simde" "-DLIB_DIR=$root/deps/lib" "-DDEPS_DIR=$root/deps/obs-deps" "-DTSS_FULL=$(if ('${{ matrix.edition }}' -eq 'full') { 'ON' } else { 'OFF' })"
           if ($LASTEXITCODE) { exit 1 }
           cmake --build build --config Release
           if ($LASTEXITCODE) { exit 1 }
@@ -60,13 +66,13 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
-          & $iscc installer.iss
+          & $iscc "/DEdition=${{ matrix.edition }}" installer.iss
           if ($LASTEXITCODE) { exit 1 }
 
       - uses: actions/upload-artifact@v4
         with:
-          name: twitch-second-setup
-          path: installer/twitch-second-setup.exe
+          name: twitch-second-${{ matrix.edition }}-setup
+          path: installer/twitch-second-${{ matrix.edition }}-setup.exe
           if-no-files-found: error
 
   android:
@@ -83,9 +89,10 @@ jobs:
       - name: Build APK
         run: |
           gradle -p android :app:assembleDebug
-          mv android/app/build/outputs/apk/debug/app-debug.apk obs-pult.apk
+          mv android/app/build/outputs/apk/lite/debug/app-lite-debug.apk obs-pult-lite.apk
+          mv android/app/build/outputs/apk/full/debug/app-full-debug.apk obs-pult-full.apk
       - uses: actions/upload-artifact@v4
         with:
           name: obs-pult-apk
-          path: obs-pult.apk
+          path: obs-pult-*.apk
           if-no-files-found: error
