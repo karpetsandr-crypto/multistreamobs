@@ -19,3 +19,16 @@ target_include_directories(twitch-second PRIVATE
 target_link_libraries(twitch-second PRIVATE
   Qt6::Core Qt6::Gui Qt6::Widgets "${LIB_DIR}/obs.lib" "${LIB_DIR}/obs-frontend-api.lib")
 target_compile_options(twitch-second PRIVATE /utf-8)
+target_compile_definitions(twitch-second PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+
+# Полная версия: чек-лист, анонс, метки, отчёт
+option(TSS_FULL "Полная версия" OFF)
+if(TSS_FULL)
+  if(NOT DEPS_DIR)
+    message(FATAL_ERROR "Не задан DEPS_DIR")
+  endif()
+  target_sources(twitch-second PRIVATE src/full.cpp)
+  target_compile_definitions(twitch-second PRIVATE TSS_FULL)
+  target_include_directories(twitch-second PRIVATE "${DEPS_DIR}/include")
+  target_link_libraries(twitch-second PRIVATE "${DEPS_DIR}/lib/libcurl_imp.lib")
+endif()

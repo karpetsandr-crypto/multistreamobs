@@ -207,6 +207,11 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public boolean full() {
+            return getResources().getBoolean(R.bool.full_edition);
+        }
+
+        @JavascriptInterface
         @SuppressWarnings("deprecation")
         public void vibrate() {
             Vibrator v = (Vibrator) getSystemService(VIBRATOR_SERVICE);

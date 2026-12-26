@@ -1,14 +1,14 @@
 ﻿[Setup]
 AppId=twitch-second-obs-plugin
-AppName=Twitch Second Stream для OBS
-AppVersion=1.1
+AppName=Twitch Second Stream для OBS ({#Edition})
+AppVersion=1.2
 DefaultDirName={commonappdata}\obs-studio\plugins\twitch-second
 DisableDirPage=yes
 DisableProgramGroupPage=yes
 PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 OutputDir=installer
-OutputBaseFilename=twitch-second-setup
+OutputBaseFilename=twitch-second-{#Edition}-setup
 UninstallDisplayName=Twitch Second Stream для OBS
 
 [Languages]

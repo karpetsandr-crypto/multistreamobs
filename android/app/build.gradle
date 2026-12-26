@@ -10,6 +10,20 @@ android {
         versionCode 1
         versionName '1.0'
     }
+    flavorDimensions 'edition'
+    productFlavors {
+        lite {
+            dimension 'edition'
+            resValue 'string', 'app_name', 'OBS Пульт Лайт'
+            resValue 'bool', 'full_edition', 'false'
+        }
+        full {
+            dimension 'edition'
+            applicationIdSuffix '.full'
+            resValue 'string', 'app_name', 'OBS Пульт'
+            resValue 'bool', 'full_edition', 'true'
+        }
+    }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17

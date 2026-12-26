@@ -5,6 +5,9 @@
 #include <util/platform.h>
 #include <browser-panel.hpp>
 #include "obs-websocket-api.h"
+#ifdef TSS_FULL
+#include "full.h"
+#endif
 
 #include <mutex>
 #include <string>
@@ -371,6 +374,9 @@ void updateSnapshot()
 void onGetStatus(obs_data_t *, obs_data_t *response, void *)
 {
 	std::lock_guard<std::mutex> lock(snapshotLock);
+#ifdef TSS_FULL
+	obs_data_set_bool(response, "full", true);
+#endif
 	obs_data_set_bool(response, "active", snapshot.active);
 	obs_data_set_bool(response, "reconnecting", snapshot.reconnecting);
 	obs_data_set_bool(response, "autoStart", snapshot.autoStart);
@@ -399,6 +405,14 @@ void onStopTwitch(obs_data_t *, obs_data_t *, void *)
 	onUiThread([] { stopStream(); });
 }
 
+#ifdef TSS_FULL
+void onMark(obs_data_t *request, obs_data_t *, void *)
+{
+	const QString label = QString::fromUtf8(obs_data_get_string(request, "label"));
+	onUiThread([label] { fullAddMark(label); });
+}
+#endif
+
 void onSetAuto(obs_data_t *request, obs_data_t *, void *)
 {
 	const bool enabled = obs_data_get_bool(request, "enabled");
@@ -419,6 +433,9 @@ void registerRemote()
 	obs_websocket_vendor_register_request(vendor, "Start", onStartTwitch, nullptr);
 	obs_websocket_vendor_register_request(vendor, "Stop", onStopTwitch, nullptr);
 	obs_websocket_vendor_register_request(vendor, "SetAuto", onSetAuto, nullptr);
+#ifdef TSS_FULL
+	obs_websocket_vendor_register_request(vendor, "Mark", onMark, nullptr);
+#endif
 }
 
 // ---------- Браузерные панели ----------
@@ -576,6 +593,9 @@ void onEvent(enum obs_frontend_event event, void *)
 		wanted = false;
 		if (timer)
 			timer->stop();
+#ifdef TSS_FULL
+		fullExit();
+#endif
 		if (cpu) {
 			os_cpu_usage_info_destroy(cpu);
 			cpu = nullptr;
@@ -627,9 +647,16 @@ void obs_module_post_load(void)
 		updateStatus();
 		updateStats();
 		updateSnapshot();
+#ifdef TSS_FULL
+		fullTick(stream.output);
+#endif
 	});
 	timer->start(1000);
 	registerRemote();
+#ifdef TSS_FULL
+	fullInit({[] { return ui.nick->text().trimmed().toLower(); },
+		  [] { return !ui.key->text().trimmed().isEmpty(); }});
+#endif
 }
 
 void obs_module_unload(void)
