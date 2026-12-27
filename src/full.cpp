@@ -8,6 +8,7 @@
 #include <curl/curl.h>
 
 #include <QCheckBox>
+#include <QComboBox>
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDialog>
@@ -15,12 +16,16 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFormLayout>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPointer>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QScrollArea>
 #include <QSpinBox>
 #include <QStringList>
@@ -45,7 +50,10 @@ struct Ui {
 	QPlainTextEdit *message, *manual;
 	QCheckBox *announce;
 	QSpinBox *delay;
-	QLabel *status, *twitch, *marks;
+	QLabel *status, *twitch, *marks, *infoStatus;
+	QComboBox *title, *category;
+	QLineEdit *tags;
+	QPushButton *saveInfo;
 } ui;
 
 void setStatus(const QString &text)
@@ -69,6 +77,9 @@ QString configFile(const char *name)
 	return result;
 }
 
+void save();
+void loadInfo();
+
 // ---------- HTTP ----------
 
 struct Reply {
@@ -84,7 +95,8 @@ size_t collect(char *data, size_t size, size_t count, void *target)
 }
 
 // post == nullptr означает GET.
-Reply http(const QString &url, const QByteArray *post, const char *type, const QStringList &headers = {})
+Reply http(const QString &url, const QByteArray *post, const char *type, const QStringList &headers = {},
+	   const char *method = nullptr)
 {
 	Reply reply;
 	CURL *curl = curl_easy_init();
@@ -98,6 +110,8 @@ Reply http(const QString &url, const QByteArray *post, const char *type, const Q
 		curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, (long)post->size());
 		curl_easy_setopt(curl, CURLOPT_COPYPOSTFIELDS, post->constData());
 	}
+	if (method)
+		curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, method);
 	const QByteArray address = url.toUtf8();
 	curl_easy_setopt(curl, CURLOPT_URL, address.constData());
 	curl_easy_setopt(curl, CURLOPT_HTTPHEADER, list);
@@ -152,8 +166,9 @@ QByteArray form(std::initializer_list<std::pair<const char *, QString>> pairs)
 	return body;
 }
 
-// Название и категория канала. Обновляет токен, если старый истёк.
-bool channelInfo(const QString &clientId, QString &title, QString &game)
+// Запрос к Twitch API от имени вошедшего пользователя. Обновляет токен, если старый истёк.
+// Подставляет id канала вместо %ID%. code == 0 — нет входа или связи.
+Reply helix(const QString &clientId, QString path, const QByteArray *json = nullptr, const char *method = nullptr)
 {
 	std::lock_guard<std::mutex> lock(authLock); // refresh-токен одноразовый
 	obs_data_t *auth = obs_data_create_from_json_file_safe(configFile("twitch_auth.json").toUtf8().constData(), "bak");
@@ -161,7 +176,7 @@ bool channelInfo(const QString &clientId, QString &title, QString &game)
 	const QString refresh = field(auth, "refresh");
 	obs_data_release(auth);
 	if (access.isEmpty() || clientId.isEmpty())
-		return false;
+		return {};
 
 	for (int attempt = 0; attempt < 2; attempt++) {
 		const QStringList headers = {"Authorization: Bearer " + access, "Client-Id: " + clientId};
@@ -173,7 +188,7 @@ bool channelInfo(const QString &clientId, QString &title, QString &game)
 			const Reply token = http("https://id.twitch.tv/oauth2/token", &body,
 						 "application/x-www-form-urlencoded");
 			if (!token.ok())
-				return false;
+				return token;
 			obs_data_t *d = obs_data_create_from_json(token.body.constData());
 			access = field(d, "access_token");
 			saveTokens(access, field(d, "refresh_token"));
@@ -181,27 +196,151 @@ bool channelInfo(const QString &clientId, QString &title, QString &game)
 			continue;
 		}
 		if (!user.ok())
-			return false;
-
-		auto first = [](const QByteArray &json, const char *name) {
-			obs_data_t *d = obs_data_create_from_json(json.constData());
-			obs_data_array_t *a = d ? obs_data_get_array(d, "data") : nullptr;
-			obs_data_t *item = a && obs_data_array_count(a) ? obs_data_array_item(a, 0) : nullptr;
-			const QString value = field(item, name);
-			obs_data_release(item);
-			obs_data_array_release(a);
-			obs_data_release(d);
-			return value;
-		};
-		const Reply channel = http("https://api.twitch.tv/helix/channels?broadcaster_id=" + first(user.body, "id"),
-					   nullptr, nullptr, headers);
-		if (!channel.ok())
-			return false;
-		title = first(channel.body, "title");
-		game = first(channel.body, "game_name");
-		return true;
+			return user;
+		const QString id = QJsonDocument::fromJson(user.body)["data"][0]["id"].toString();
+		path.replace("%ID%", id);
+		return http("https://api.twitch.tv/helix/" + path, json, "application/json", headers, method);
 	}
-	return false;
+	return {};
+}
+
+// Название и категория канала — для анонса.
+bool channelInfo(const QString &clientId, QString &title, QString &game)
+{
+	const Reply r = helix(clientId, "channels?broadcaster_id=%ID%");
+	if (!r.ok())
+		return false;
+	const QJsonValue channel = QJsonDocument::fromJson(r.body)["data"][0];
+	title = channel["title"].toString();
+	game = channel["game_name"].toString();
+	return true;
+}
+
+// ---------- Эфир Twitch: название, категория, теги ----------
+
+void infoStatus(const QString &text)
+{
+	if (page)
+		ui.infoStatus->setText(text);
+}
+
+QString apiError(const Reply &r)
+{
+	if (r.code == 401 || r.code == 0)
+		return T("Info.Relogin");
+	const QString message = QJsonDocument::fromJson(r.body)["message"].toString();
+	return T("Info.Error").arg(message.isEmpty() ? QString::number(r.code) : message);
+}
+
+// Последние значения остаются в выпадающем списке.
+void remember(QComboBox *box, const QString &text, const QVariant &data = {})
+{
+	if (text.isEmpty())
+		return;
+	const int old = box->findText(text);
+	if (old >= 0)
+		box->removeItem(old);
+	box->insertItem(0, text, data);
+	while (box->count() > 8)
+		box->removeItem(box->count() - 1);
+	box->setCurrentIndex(0);
+}
+
+void loadInfo()
+{
+	const QString clientId = ui.clientId->text().trimmed();
+	infoStatus(T("Info.Loading"));
+	threads.emplace_back([clientId] {
+		const Reply r = helix(clientId, "channels?broadcaster_id=%ID%");
+		onUi([r] {
+			if (!r.ok()) {
+				infoStatus(apiError(r));
+				return;
+			}
+			const QJsonValue channel = QJsonDocument::fromJson(r.body)["data"][0];
+			remember(ui.title, channel["title"].toString());
+			remember(ui.category, channel["game_name"].toString(), channel["game_id"].toString());
+			QStringList tags;
+			for (const QJsonValue &tag : channel["tags"].toArray())
+				tags << tag.toString();
+			ui.tags->setText(tags.join(", "));
+			infoStatus(QString());
+		});
+	});
+}
+
+void findCategory()
+{
+	const QString clientId = ui.clientId->text().trimmed();
+	const QString query = ui.category->currentText().trimmed();
+	if (query.isEmpty())
+		return;
+	infoStatus(T("Info.Searching"));
+	threads.emplace_back([clientId, query] {
+		const Reply r = helix(clientId, "search/categories?first=10&query=" +
+							QString::fromLatin1(QUrl::toPercentEncoding(query)));
+		onUi([r] {
+			if (!r.ok()) {
+				infoStatus(apiError(r));
+				return;
+			}
+			const QJsonArray found = QJsonDocument::fromJson(r.body)["data"].toArray();
+			if (found.isEmpty()) {
+				infoStatus(T("Info.NoCategory"));
+				return;
+			}
+			// Найденное показываем первым, прежний выбор остаётся ниже.
+			for (qsizetype i = found.size() - 1; i >= 0; i--)
+				remember(ui.category, found[i]["name"].toString(), found[i]["id"].toString());
+			infoStatus(T("Info.Choose"));
+			ui.category->showPopup();
+		});
+	});
+}
+
+void saveInfo()
+{
+	const QString clientId = ui.clientId->text().trimmed();
+	const QString title = ui.title->currentText().trimmed();
+	const QString game = ui.category->currentText().trimmed();
+	const int index = ui.category->findText(game, Qt::MatchFixedString);
+	if (title.isEmpty()) {
+		infoStatus(T("Info.NoTitle"));
+		return;
+	}
+	if (!game.isEmpty() && index < 0) {
+		findCategory(); // вписано вручную — сначала нужно выбрать из найденного
+		return;
+	}
+	QJsonArray tags;
+	static const QRegularExpression separators("[,\\s#]+"), extra("[^\\p{L}\\p{N}]");
+	for (QString tag : ui.tags->text().split(separators, Qt::SkipEmptyParts)) {
+		tag.remove(extra);
+		if (!tag.isEmpty() && tags.size() < 10)
+			tags.append(tag.left(25));
+	}
+	QJsonObject body{{"title", title.left(140)}, {"tags", tags}};
+	if (index >= 0)
+		body["game_id"] = ui.category->itemData(index).toString();
+	const QByteArray json = QJsonDocument(body).toJson(QJsonDocument::Compact);
+
+	infoStatus(T("Info.Saving"));
+	ui.saveInfo->setEnabled(false);
+	const QString gameId = body["game_id"].toString();
+	threads.emplace_back([clientId, json, title, game, gameId] {
+		const Reply r = helix(clientId, "channels?broadcaster_id=%ID%", &json, "PATCH");
+		onUi([r, title, game, gameId] {
+			ui.saveInfo->setEnabled(true);
+			if (!r.ok()) {
+				infoStatus(apiError(r));
+				return;
+			}
+			remember(ui.title, title);
+			remember(ui.category, game, gameId);
+			save();
+			infoStatus(T("Info.Saved"));
+		});
+	});
 }
 
 void login()
@@ -213,7 +352,7 @@ void login()
 	}
 	setStatus(T("Twitch.Requesting"));
 	threads.emplace_back([clientId] {
-		const QByteArray body = form({{"client_id", clientId}, {"scopes", ""}});
+		const QByteArray body = form({{"client_id", clientId}, {"scopes", "channel:manage:broadcast"}});
 		const Reply r = http("https://id.twitch.tv/oauth2/device", &body, "application/x-www-form-urlencoded");
 		obs_data_t *d = obs_data_create_from_json(r.body.constData());
 		const QString device = field(d, "device_code");
@@ -238,7 +377,7 @@ void login()
 					return;
 				}
 				const QByteArray body = form({{"client_id", clientId},
-							      {"scopes", ""},
+							      {"scopes", "channel:manage:broadcast"},
 							      {"device_code", device},
 							      {"grant_type", "urn:ietf:params:oauth:grant-type:device_code"}});
 				QPointer<QTimer> guard(poll);
@@ -257,6 +396,7 @@ void login()
 						if (guard)
 							guard->deleteLater();
 						ui.twitch->setText(T("Twitch.Done"));
+						loadInfo();
 					});
 				});
 			});
@@ -477,6 +617,20 @@ void checklist()
 
 // ---------- Настройки и панель ----------
 
+QByteArray history(QComboBox *box)
+{
+	QJsonArray items;
+	for (int i = 0; i < box->count(); i++)
+		items.append(QJsonObject{{"text", box->itemText(i)}, {"id", box->itemData(i).toString()}});
+	return QJsonDocument(items).toJson(QJsonDocument::Compact);
+}
+
+void restore(QComboBox *box, const QString &json)
+{
+	for (const QJsonValue &item : QJsonDocument::fromJson(json.toUtf8()).array())
+		box->addItem(item["text"].toString(), item["id"].toString());
+}
+
 void save()
 {
 	os_mkdirs(configFile("").toUtf8().constData());
@@ -491,6 +645,8 @@ void save()
 	set("youtube", ui.youtube->text());
 	set("message", ui.message->toPlainText());
 	set("manual", ui.manual->toPlainText());
+	set("titles", QString::fromUtf8(history(ui.title)));
+	set("categories", QString::fromUtf8(history(ui.category)));
 	obs_data_set_bool(d, "announce", ui.announce->isChecked());
 	obs_data_set_int(d, "delay", ui.delay->value());
 	obs_data_array_t *keys = obs_hotkey_save(markKey);
@@ -516,6 +672,8 @@ void load()
 	ui.youtube->setText(field(d, "youtube"));
 	ui.message->setPlainText(field(d, "message"));
 	ui.manual->setPlainText(field(d, "manual"));
+	restore(ui.title, field(d, "titles"));
+	restore(ui.category, field(d, "categories"));
 	ui.announce->setChecked(obs_data_get_bool(d, "announce"));
 	ui.delay->setValue((int)obs_data_get_int(d, "delay"));
 	obs_data_array_t *keys = obs_data_get_array(d, "markKey");
@@ -554,6 +712,32 @@ QWidget *build()
 		form->setRowWrapPolicy(QFormLayout::WrapAllRows);
 		return box;
 	};
+
+	QFormLayout *info;
+	QWidget *infoBox = group(info);
+	auto combo = [widget] {
+		auto *box = new QComboBox(widget);
+		box->setEditable(true);
+		box->setInsertPolicy(QComboBox::NoInsert);
+		box->setCompleter(nullptr);
+		// Длинное название не должно растягивать док
+		box->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+		box->setMinimumContentsLength(12);
+		return box;
+	};
+	info->addRow(T("Info.Title"), ui.title = combo());
+	ui.title->lineEdit()->setMaxLength(140);
+	info->addRow(T("Info.Category"), ui.category = combo());
+	QObject::connect(ui.category->lineEdit(), &QLineEdit::returnPressed, widget, [] { findCategory(); });
+	button(info, T("Info.Find"), [] { findCategory(); });
+	info->addRow(T("Info.Tags"), ui.tags = line(false));
+	ui.saveInfo = button(info, T("Info.Save"), [] { saveInfo(); });
+	ui.saveInfo->setObjectName("primary");
+	button(info, T("Info.Reload"), [] { loadInfo(); });
+	ui.infoStatus = new QLabel(widget);
+	ui.infoStatus->setWordWrap(true);
+	info->addRow(ui.infoStatus);
+	layout->addWidget(uiSection(T("Section.Info"), infoBox, true));
 
 	button(layout, T("Assist.CheckStart"), [] { checklist(); })->setObjectName("primary");
 
@@ -630,6 +814,10 @@ QWidget *fullInit(const FullHooks &h)
 					       nullptr);
 	auto *scroll = uiScroll(build());
 	load();
+	if (QFile::exists(configFile("twitch_auth.json")))
+		loadInfo();
+	else
+		infoStatus(T("Info.Relogin"));
 	return scroll;
 }
 

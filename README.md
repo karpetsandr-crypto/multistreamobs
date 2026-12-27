@@ -20,6 +20,7 @@ and an Android remote.
 | Warning about a muted or silent microphone, in OBS and on the phone | ✅ | ✅ |
 | Update check and one-click update | ✅ | ✅ |
 | English, Russian and Ukrainian interface | ✅ | ✅ |
+| Twitch title, category and tags from the dock | | ✅ |
 | Pre-start checklist | | ✅ |
 | Telegram and Discord announcement with title and game from Twitch | | ✅ |
 | Markers, timecodes and a post-stream report | | ✅ |
