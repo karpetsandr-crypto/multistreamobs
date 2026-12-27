@@ -696,7 +696,7 @@ QWidget *makeSettingsPage()
 	aboutBox->layout()->addWidget(ui.autoUpdate);
 
 	layout->addWidget(uiSection(T("Section.Account"), accountBox, true));
-	layout->addWidget(uiSection(T("Section.Quality"), qualityBox, true));
+	layout->addWidget(uiSection(T("Section.Quality"), qualityBox, false));
 	layout->addWidget(uiSection(T("Section.Remote"), remoteBox, false));
 	layout->addWidget(uiSection(T("Section.Advanced"), extraBox, false));
 	layout->addWidget(uiSection(T("Section.About"), aboutBox, false));
@@ -809,7 +809,7 @@ void obs_module_post_load(void)
 	chatHost = makeBrowserHost();
 	managerHost = makeBrowserHost();
 
-	// Две док-панели: чат отдельно, всё остальное вкладками. Статус и кнопка видны на любой вкладке.
+	// Три док-панели: управление, статус эфиров и чат. Кнопка Twitch видна на любой вкладке управления.
 	statsPage = makeStatsPage();
 	cpu = os_cpu_usage_info_start();
 	auto *panel = new QWidget();
@@ -844,11 +844,14 @@ void obs_module_post_load(void)
 	tabs->setDocumentMode(true);
 	tabs->setUsesScrollButtons(false);
 	layout->addWidget(tabs);
-	tabs->addTab(uiScroll(statsPage), T("Tab.Status"));
 	tabs->addTab(managerHost, T("Tab.Manager"));
 	tabs->addTab(uiScroll(page), T("Tab.Settings"));
 
 	obs_frontend_add_dock_by_id("twitch_second_main", obs_module_text("Dock.Main"), panel);
+	auto *statsDock = uiScroll(statsPage);
+	statsDock->setStyleSheet(uiStyle());
+	statsDock->setMinimumSize(220, 200);
+	obs_frontend_add_dock_by_id("twitch_second_stats", obs_module_text("Dock.Stats"), statsDock);
 	obs_frontend_add_dock_by_id("twitch_second_chat", obs_module_text("Dock.Chat"), chatHost);
 
 	timer = new QTimer(page);
@@ -864,10 +867,24 @@ void obs_module_post_load(void)
 	timer->start(1000);
 	registerRemote();
 #ifdef TSS_FULL
-	tabs->insertTab(2,
+	// Разделы полной версии встают в настройки сразу после аккаунта.
+	auto *settingsLayout = static_cast<QVBoxLayout *>(page->layout());
+	static int settingsAt = 1;
+	tabs->insertTab(0,
 			fullInit({[] { return ui.nick->text().trimmed().toLower(); },
-				  [] { return !ui.key->text().trimmed().isEmpty(); }}),
+				  [] { return !ui.key->text().trimmed().isEmpty(); },
+				  [](const QString &login) {
+					  if (login.isEmpty() || ui.nick->text().trimmed().toLower() == login)
+						  return;
+					  ui.nick->setText(login);
+					  saveSettings();
+					  openPanels();
+				  },
+				  [settingsLayout](QWidget *section) {
+					  settingsLayout->insertWidget(settingsAt++, section);
+				  }}),
 			T("Tab.Assistant"));
+	tabs->setCurrentIndex(0);
 #endif
 }
 

@@ -1,6 +1,7 @@
 #include "full.h"
 #include "ui.h"
 #include "i18n.h"
+#include "version.h"
 
 #include <obs-module.h>
 #include <obs-frontend-api.h>
@@ -48,9 +49,9 @@ obs_hotkey_id markKey = OBS_INVALID_HOTKEY_ID;
 struct Ui {
 	QLineEdit *clientId, *tgToken, *tgChat, *discord, *youtube, *markText;
 	QPlainTextEdit *message, *manual;
-	QCheckBox *announce;
+	QCheckBox *announce, *linkYoutube, *linkTwitch;
 	QSpinBox *delay;
-	QLabel *status, *twitch, *marks, *infoStatus;
+	QLabel *status, *dayStatus, *twitch, *marks, *infoStatus;
 	QComboBox *title, *category;
 	QLineEdit *tags;
 	QPushButton *saveInfo;
@@ -58,8 +59,11 @@ struct Ui {
 
 void setStatus(const QString &text)
 {
-	if (page)
+	if (page) {
+		// Видно и там, где нажимали тест, и на вкладке эфира.
 		ui.status->setText(text);
+		ui.dayStatus->setText(text);
+	}
 	blog(LOG_INFO, "[twitch-second] %s", text.toUtf8().constData());
 }
 
@@ -79,6 +83,26 @@ QString configFile(const char *name)
 
 void save();
 void loadInfo();
+
+// Встроенный в сборку Client ID; своё поле нужно, только если его нет.
+QString appClientId()
+{
+	const QString builtIn = TSS_TWITCH_CLIENT_ID;
+	return builtIn.isEmpty() ? ui.clientId->text().trimmed() : builtIn;
+}
+
+// Из «@имя», «имя» или готового адреса получается постоянная ссылка на текущий эфир.
+QString youtubeLink(QString value)
+{
+	value = value.trimmed();
+	if (value.isEmpty() || value.startsWith("http://") || value.startsWith("https://"))
+		return value;
+	if (value.contains("youtube.com/") || value.contains("youtu.be/"))
+		return "https://" + value;
+	while (value.startsWith('@'))
+		value.remove(0, 1);
+	return "https://youtube.com/@" + value + "/live";
+}
 
 // ---------- HTTP ----------
 
@@ -204,6 +228,19 @@ Reply helix(const QString &clientId, QString path, const QByteArray *json = null
 	return {};
 }
 
+// Ник канала — из самого входа, чтобы не вписывать руками.
+void fetchNick()
+{
+	const QString id = appClientId();
+	threads.emplace_back([id] {
+		const Reply r = helix(id, "users");
+		if (!r.ok())
+			return;
+		const QString login = QJsonDocument::fromJson(r.body)["data"][0]["login"].toString();
+		onUi([login] { hooks.setTwitchNick(login); });
+	});
+}
+
 // Название и категория канала — для анонса.
 bool channelInfo(const QString &clientId, QString &title, QString &game)
 {
@@ -248,7 +285,7 @@ void remember(QComboBox *box, const QString &text, const QVariant &data = {})
 
 void loadInfo()
 {
-	const QString clientId = ui.clientId->text().trimmed();
+	const QString clientId = appClientId();
 	infoStatus(T("Info.Loading"));
 	threads.emplace_back([clientId] {
 		const Reply r = helix(clientId, "channels?broadcaster_id=%ID%");
@@ -271,7 +308,7 @@ void loadInfo()
 
 void findCategory()
 {
-	const QString clientId = ui.clientId->text().trimmed();
+	const QString clientId = appClientId();
 	const QString query = ui.category->currentText().trimmed();
 	if (query.isEmpty())
 		return;
@@ -300,7 +337,7 @@ void findCategory()
 
 void saveInfo()
 {
-	const QString clientId = ui.clientId->text().trimmed();
+	const QString clientId = appClientId();
 	const QString title = ui.title->currentText().trimmed();
 	const QString game = ui.category->currentText().trimmed();
 	const int index = ui.category->findText(game, Qt::MatchFixedString);
@@ -345,12 +382,12 @@ void saveInfo()
 
 void login()
 {
-	const QString clientId = ui.clientId->text().trimmed();
+	const QString clientId = appClientId();
 	if (clientId.isEmpty()) {
-		setStatus(T("Twitch.NoClientId"));
+		ui.twitch->setText(T("Twitch.NoClientId"));
 		return;
 	}
-	setStatus(T("Twitch.Requesting"));
+	ui.twitch->setText(T("Twitch.Requesting"));
 	threads.emplace_back([clientId] {
 		const QByteArray body = form({{"client_id", clientId}, {"scopes", "channel:manage:broadcast"}});
 		const Reply r = http("https://id.twitch.tv/oauth2/device", &body, "application/x-www-form-urlencoded");
@@ -360,7 +397,7 @@ void login()
 		const QString url = field(d, "verification_uri");
 		obs_data_release(d);
 		if (!r.ok() || device.isEmpty()) {
-			onUi([] { setStatus(T("Twitch.NoCode")); });
+			onUi([] { ui.twitch->setText(T("Twitch.NoCode")); });
 			return;
 		}
 		onUi([clientId, device, code, url] {
@@ -397,6 +434,7 @@ void login()
 							guard->deleteLater();
 						ui.twitch->setText(T("Twitch.Done"));
 						loadInfo();
+						fetchNick();
 					});
 				});
 			});
@@ -414,12 +452,15 @@ struct Announce {
 Announce readAnnounce()
 {
 	Announce a;
-	a.clientId = ui.clientId->text().trimmed();
+	a.clientId = appClientId();
 	a.tgToken = ui.tgToken->text().trimmed();
 	a.tgChat = ui.tgChat->text().trimmed();
 	a.discord = ui.discord->text().trimmed();
-	a.youtube = ui.youtube->text().trimmed();
-	a.twitch = "https://twitch.tv/" + hooks.twitchNick();
+	// Без галочки (или без ника) строка со ссылкой убирается из анонса.
+	if (ui.linkYoutube->isChecked())
+		a.youtube = youtubeLink(ui.youtube->text());
+	if (ui.linkTwitch->isChecked() && !hooks.twitchNick().isEmpty())
+		a.twitch = "https://twitch.tv/" + hooks.twitchNick();
 	a.text = ui.message->toPlainText();
 	return a;
 }
@@ -429,7 +470,8 @@ QString render(const Announce &a, const QString &title, const QString &game)
 	QStringList lines;
 	for (QString line : a.text.split('\n')) {
 		// Строки, для которых нет данных, убираются целиком.
-		if ((a.youtube.isEmpty() && line.contains("{youtube}")) || (title.isEmpty() && line.contains("{title}")) ||
+		if ((a.youtube.isEmpty() && line.contains("{youtube}")) || (a.twitch.isEmpty() && line.contains("{twitch}")) ||
+		    (title.isEmpty() && line.contains("{title}")) ||
 		    (game.isEmpty() && line.contains("{game}")))
 			continue;
 		line.replace("{youtube}", a.youtube).replace("{twitch}", a.twitch);
@@ -471,6 +513,20 @@ void announce(bool send)
 				QMessageBox::information(page, T("Announce.PreviewTitle"), text);
 		});
 	});
+}
+
+// Тест публикуется по-настоящему, поэтому сначала спрашиваем.
+void testAnnounce()
+{
+	const Announce a = readAnnounce();
+	if ((a.tgToken.isEmpty() || a.tgChat.isEmpty()) && a.discord.isEmpty()) {
+		setStatus(T("Announce.NoTarget"));
+		return;
+	}
+	if (QMessageBox::question(page, T("Announce.Test"), T("Announce.TestConfirm")) == QMessageBox::Yes) {
+		save();
+		announce(true);
+	}
 }
 
 // ---------- Эфир: метки и отчёт ----------
@@ -648,6 +704,8 @@ void save()
 	set("titles", QString::fromUtf8(history(ui.title)));
 	set("categories", QString::fromUtf8(history(ui.category)));
 	obs_data_set_bool(d, "announce", ui.announce->isChecked());
+	obs_data_set_bool(d, "linkYoutube", ui.linkYoutube->isChecked());
+	obs_data_set_bool(d, "linkTwitch", ui.linkTwitch->isChecked());
 	obs_data_set_int(d, "delay", ui.delay->value());
 	obs_data_array_t *keys = obs_hotkey_save(markKey);
 	obs_data_set_array(d, "markKey", keys);
@@ -665,6 +723,8 @@ void load()
 				    obs_module_text("Template.Message"));
 	obs_data_set_default_string(d, "manual", obs_module_text("Template.Checklist"));
 	obs_data_set_default_int(d, "delay", 60);
+	obs_data_set_default_bool(d, "linkYoutube", true);
+	obs_data_set_default_bool(d, "linkTwitch", true);
 	ui.clientId->setText(field(d, "clientId"));
 	ui.tgToken->setText(field(d, "tgToken"));
 	ui.tgChat->setText(field(d, "tgChat"));
@@ -675,6 +735,8 @@ void load()
 	restore(ui.title, field(d, "titles"));
 	restore(ui.category, field(d, "categories"));
 	ui.announce->setChecked(obs_data_get_bool(d, "announce"));
+	ui.linkYoutube->setChecked(obs_data_get_bool(d, "linkYoutube"));
+	ui.linkTwitch->setChecked(obs_data_get_bool(d, "linkTwitch"));
 	ui.delay->setValue((int)obs_data_get_int(d, "delay"));
 	obs_data_array_t *keys = obs_data_get_array(d, "markKey");
 	obs_hotkey_load(markKey, keys);
@@ -739,12 +801,27 @@ QWidget *build()
 	info->addRow(ui.infoStatus);
 	layout->addWidget(uiSection(T("Section.Info"), infoBox, true));
 
+	auto hint = [widget](const char *key) {
+		auto *label = new QLabel(T(key), widget);
+		label->setObjectName("muted");
+		label->setWordWrap(true);
+		return label;
+	};
+
+	// ----- Вкладка «Эфир»: то, что выбирают перед каждым стримом -----
+	ui.announce = new QCheckBox(T("Announce.OnStart"), widget);
+	ui.linkTwitch = new QCheckBox(T("Announce.LinkTwitch"), widget);
+	ui.linkYoutube = new QCheckBox(T("Announce.LinkYouTube"), widget);
+	layout->addWidget(ui.announce);
+	auto *links = new QVBoxLayout();
+	links->setContentsMargins(22, 0, 0, 0);
+	links->addWidget(ui.linkTwitch);
+	links->addWidget(ui.linkYoutube);
+	layout->addLayout(links);
 	button(layout, T("Assist.CheckStart"), [] { checklist(); })->setObjectName("primary");
 
-	QFormLayout *marks, *announceForm, *accounts, *items;
-	QWidget *marksBox = group(marks), *announceBox = group(announceForm), *accountsBox = group(accounts),
-		*itemsBox = group(items);
-
+	QFormLayout *marks;
+	QWidget *marksBox = group(marks);
 	ui.markText = line(false);
 	ui.markText->setPlaceholderText(T("Marks.Placeholder"));
 	marks->addRow(ui.markText);
@@ -760,26 +837,26 @@ QWidget *build()
 		os_mkdirs(dir.toUtf8().constData());
 		QDesktopServices::openUrl(QUrl::fromLocalFile(dir));
 	});
+	layout->addWidget(uiSection(T("Section.Marks"), marksBox, false));
+	ui.dayStatus = new QLabel(widget);
+	ui.dayStatus->setWordWrap(true);
+	layout->addWidget(ui.dayStatus);
+	layout->addStretch();
 
-	ui.announce = new QCheckBox(T("Announce.OnStart"), widget);
-	announceForm->addRow(ui.announce);
-	ui.delay = new QSpinBox(widget);
-	ui.delay->setRange(10, 600);
-	ui.delay->setSuffix(T("Suffix.Sec"));
-	announceForm->addRow(T("Announce.Delay"), ui.delay);
-	announceForm->addRow(T("Announce.Text"), ui.message = text());
-	announceForm->addRow(T("Announce.YouTube"), ui.youtube = line(false));
-	button(announceForm, T("Announce.Preview"), [] { announce(false); });
+	// ----- Разделы вкладки «Настройки»: заполняются один раз -----
+	QFormLayout *accounts, *announceForm, *telegram, *discord, *items;
+	QWidget *accountsBox = group(accounts), *announceBox = group(announceForm), *telegramBox = group(telegram),
+		*discordBox = group(discord), *itemsBox = group(items);
+	const bool loggedIn = QFile::exists(configFile("twitch_auth.json"));
 
-	accounts->addRow(T("Account.TgToken"), ui.tgToken = line(true));
-	accounts->addRow(T("Account.TgChat"), ui.tgChat = line(false));
-	accounts->addRow(T("Account.Discord"), ui.discord = line(true));
-	accounts->addRow("Twitch: Client ID", ui.clientId = line(false));
-	ui.twitch = new QLabel(QFile::exists(configFile("twitch_auth.json")) ? T("Twitch.Saved")
-									      : T("Twitch.None"),
-			       widget);
-	ui.twitch->setObjectName("muted");
-	ui.twitch->setWordWrap(true);
+	ui.clientId = line(false);
+	if (QString(TSS_TWITCH_CLIENT_ID).isEmpty()) {
+		accounts->addRow("Client ID", ui.clientId);
+		accounts->addRow(hint("Hint.ClientId"));
+	} else {
+		ui.clientId->hide();
+	}
+	ui.twitch = hint(loggedIn ? "Twitch.Saved" : "Twitch.None");
 	ui.twitch->setTextInteractionFlags(Qt::TextSelectableByMouse);
 	accounts->addRow(ui.twitch);
 	button(accounts, T("Twitch.Login"), [] {
@@ -787,21 +864,47 @@ QWidget *build()
 		login();
 	});
 
-	items->addRow(T("Check.Items"), ui.manual = text());
-
-	layout->addWidget(uiSection(T("Section.Marks"), marksBox, true));
-	layout->addWidget(uiSection(T("Section.Announce"), announceBox, false));
-	layout->addWidget(uiSection(T("Section.Accounts"), accountsBox, false));
-	layout->addWidget(uiSection(T("Section.Checklist"), itemsBox, false));
-	button(layout, T("Save"), [] {
-		save();
-		setStatus(T("Saved"));
-	});
+	announceForm->addRow(T("Announce.YouTube"), ui.youtube = line(false));
+	announceForm->addRow(hint("Hint.YouTube"));
+	announceForm->addRow(T("Announce.Text"), ui.message = text());
+	announceForm->addRow(hint("Hint.Text"));
+	ui.delay = new QSpinBox(widget);
+	ui.delay->setRange(10, 600);
+	ui.delay->setSuffix(T("Suffix.Sec"));
+	announceForm->addRow(T("Announce.Delay"), ui.delay);
+	button(announceForm, T("Announce.Preview"), [] { announce(false); });
+	button(announceForm, T("Announce.Test"), [] { testAnnounce(); });
 	ui.status = new QLabel(widget);
 	ui.status->setWordWrap(true);
-	layout->addWidget(ui.status);
-	layout->addStretch();
+	announceForm->addRow(ui.status);
+
+	telegram->addRow(T("Account.TgToken"), ui.tgToken = line(true));
+	telegram->addRow(T("Account.TgChat"), ui.tgChat = line(false));
+	telegram->addRow(hint("Hint.Telegram"));
+
+	discord->addRow(T("Account.Discord"), ui.discord = line(true));
+	discord->addRow(hint("Hint.Discord"));
+
+	items->addRow(T("Check.Items"), ui.manual = text());
+
+	hooks.addSettings(uiSection(T("Section.Accounts"), accountsBox, !loggedIn));
+	hooks.addSettings(uiSection(T("Section.Announce"), announceBox, false));
+	hooks.addSettings(uiSection("Telegram", telegramBox, false));
+	hooks.addSettings(uiSection("Discord", discordBox, false));
+	hooks.addSettings(uiSection(T("Section.Checklist"), itemsBox, false));
 	return widget;
+}
+
+// Изменения сохраняются сами. Подключается после load(), чтобы загрузка ничего не перезаписала.
+void autosave()
+{
+	for (QLineEdit *edit : {ui.clientId, ui.tgToken, ui.tgChat, ui.discord, ui.youtube})
+		QObject::connect(edit, &QLineEdit::editingFinished, page, [] { save(); });
+	for (QCheckBox *box : {ui.announce, ui.linkTwitch, ui.linkYoutube})
+		QObject::connect(box, &QCheckBox::clicked, page, [] { save(); });
+	for (QPlainTextEdit *edit : {ui.message, ui.manual})
+		QObject::connect(edit, &QPlainTextEdit::textChanged, page, [] { save(); });
+	QObject::connect(ui.delay, &QSpinBox::valueChanged, page, [] { save(); });
 }
 
 } // namespace
@@ -814,8 +917,9 @@ QWidget *fullInit(const FullHooks &h)
 					       nullptr);
 	auto *scroll = uiScroll(build());
 	load();
+	autosave();
 	if (QFile::exists(configFile("twitch_auth.json")))
-		loadInfo();
+		loadInfo(), fetchNick();
 	else
 		infoStatus(T("Info.Relogin"));
 	return scroll;

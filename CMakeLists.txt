@@ -13,6 +13,10 @@ endforeach()
 
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets)
 
+# Client ID приложения Twitch (не секрет): с ним пользователям не нужно создавать своё
+if(NOT TSS_TWITCH_CLIENT_ID)
+  set(TSS_TWITCH_CLIENT_ID "")
+endif()
 # Версия и репозиторий приходят из сборки на GitHub и нужны для обновлений
 if(NOT TSS_VERSION)
   set(TSS_VERSION "0.0.0")
