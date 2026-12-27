@@ -3,12 +3,14 @@
 #include "i18n.h"
 #include "twitch.h"
 #include "youtube.h"
+#include "obsdialog.h"
 
 #include <obs-module.h>
 #include <obs-frontend-api.h>
 #include <util/platform.h>
 
 #include <QCheckBox>
+#include <QApplication>
 #include <QComboBox>
 #include <QDateTime>
 #include <QDesktopServices>
@@ -56,6 +58,15 @@ struct Ui {
 	QLineEdit *tags;
 	QPushButton *saveInfo;
 } ui;
+
+// Название из окна трансляции OBS. Действует до конца эфира, но не дольше шести часов.
+QString pickedTitle;
+QDateTime pickedAt;
+
+QString youtubePicked()
+{
+	return pickedAt.isValid() && pickedAt.secsTo(QDateTime::currentDateTime()) < 6 * 3600 ? pickedTitle : QString();
+}
 
 void setStatus(const QString &text)
 {
@@ -114,16 +125,27 @@ QByteArray toJson(const char *key1, const QString &value1, const char *key2 = nu
 }
 
 // YouTube — основная площадка: название и ссылка на эфир берутся оттуда.
-bool youtubeLive(const QString &page, QString &link, QString &title)
+// error объясняет, почему названия нет.
+bool youtubeLive(const QString &page, QString &link, QString &title, bool upcoming = false, QString *error = nullptr)
 {
 	if (page.isEmpty())
 		return false;
 	const Reply r = http(page, nullptr, nullptr,
 			     {"User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64)", "Accept-Language: en",
 			      "Cookie: SOCS=CAI"}); // без него в Европе открывается окно согласия
-	QString id;
-	if (!r.ok() || !youtubeParseLive(QString::fromUtf8(r.body), id, title))
+	blog(LOG_INFO, "[twitch-second] YouTube %s: HTTP %ld, %d bytes", page.toUtf8().constData(), r.code,
+	     (int)r.body.size());
+	if (!r.ok()) {
+		if (error)
+			*error = T("Announce.YoutubeError").arg(r.code);
 		return false;
+	}
+	QString id;
+	if (!youtubeParseLive(QString::fromUtf8(r.body), id, title, upcoming)) {
+		if (error)
+			*error = T("Announce.NoYoutube");
+		return false;
+	}
 	link = "https://youtu.be/" + id;
 	return true;
 }
@@ -267,10 +289,66 @@ void saveInfo()
 	});
 }
 
+// ---------- Название Twitch вслед за YouTube ----------
+
+void patchTitle(const QString &clientId, const QString &title) // из сетевого потока
+{
+	const QByteArray json = QJsonDocument(QJsonObject{{"title", title.left(140)}}).toJson(QJsonDocument::Compact);
+	const Reply r = helix(clientId, "channels?broadcaster_id=%ID%", &json, "PATCH");
+	onUi([r, title] {
+		if (!r.ok()) {
+			setStatus(apiError(r));
+			return;
+		}
+		remember(ui.title, title);
+		save();
+		setStatus(T("Sync.Done").arg(title));
+	});
+}
+
+// Запасной путь для тех, кто стримит по ключу без окна трансляции: название со страницы канала.
+void syncTitle()
+{
+	const QString clientId = twitch::clientId();
+	const QString channel = youtubeLink(ui.youtube->text());
+	twitch::async([clientId, channel] {
+		QString link, title;
+		if (youtubeLive(channel, link, title))
+			patchTitle(clientId, title);
+	});
+}
+
+// Следит за окном трансляции YouTube в OBS: после «Создать» забирает название.
+class DialogWatch : public QObject {
+public:
+	bool eventFilter(QObject *object, QEvent *event) override
+	{
+		if (event->type() != QEvent::Show || !isYoutubeDialog(object))
+			return false;
+		auto *dialog = qobject_cast<QDialog *>(object);
+		if (!dialog || dialog->property("tssWatched").toBool())
+			return false;
+		dialog->setProperty("tssWatched", true);
+		QObject::connect(dialog, &QDialog::finished, page.data(), [dialog](int result) {
+			const QString title = result == QDialog::Accepted ? youtubeDialogTitle(dialog) : QString();
+			if (title.isEmpty())
+				return;
+			pickedTitle = title;
+			pickedAt = QDateTime::currentDateTime();
+			blog(LOG_INFO, "[twitch-second] YouTube title taken from the OBS dialog");
+			if (ui.syncTitle->isChecked() && twitch::signedIn()) {
+				const QString clientId = twitch::clientId();
+				twitch::async([clientId, title] { patchTitle(clientId, title); });
+			}
+		});
+		return false;
+	}
+} dialogWatch;
+
 // ---------- Анонс ----------
 
 struct Announce {
-	QString clientId, tgToken, tgChat, discord, channel, youtube, twitch, text;
+	QString clientId, tgToken, tgChat, discord, channel, youtube, twitch, picked, text;
 };
 
 Announce readAnnounce()
@@ -282,6 +360,7 @@ Announce readAnnounce()
 	a.discord = ui.discord->text().trimmed();
 	// Без галочки (или без ника) строка со ссылкой убирается из анонса.
 	a.channel = youtubeLink(ui.youtube->text());
+	a.picked = youtubePicked();
 	if (ui.linkYoutube->isChecked())
 		a.youtube = a.channel;
 	if (ui.linkTwitch->isChecked() && !hooks.twitchNick().isEmpty())
@@ -307,25 +386,31 @@ QString render(const Announce &a, const QString &title, const QString &game)
 }
 
 // send == false только показывает, что будет отправлено.
-void announce(bool send)
+void announce(bool send, bool test = false)
 {
 	const Announce a = readAnnounce();
 	setStatus(send ? T("Announce.Sending") : T("Announce.Previewing"));
-	twitch::async([a, send] {
+	twitch::async([a, send, test] {
 		QString title, game;
 		const bool fromTwitch = channelInfo(a.clientId, title, game);
 		Announce now = a;
-		QString link, youtubeTitle;
-		const bool onYoutube = youtubeLive(a.channel, link, youtubeTitle);
-		if (onYoutube) {
+		QString link, youtubeTitle, youtubeError;
+		// Предпросмотр и тест видят и запланированную трансляцию.
+		const bool onYoutube = youtubeLive(a.channel, link, youtubeTitle, !send || test, &youtubeError);
+		// Канал YouTube указан — название только оттуда, из Twitch не подставляется.
+		if (!a.channel.isEmpty())
 			title = youtubeTitle;
+		// Название, выбранное в окне OBS, точнее и есть ещё до начала эфира.
+		if (!a.picked.isEmpty())
+			title = a.picked;
+		if (onYoutube) {
 			if (!now.youtube.isEmpty())
 				now.youtube = link; // прямая ссылка на этот эфир
 		}
 		const QString text = render(now, title, game);
 		QStringList result;
-		if (!a.channel.isEmpty() && !onYoutube)
-			result << T("Announce.NoYoutube");
+		if (!youtubeError.isEmpty() && a.picked.isEmpty())
+			result << youtubeError;
 		if (!fromTwitch && !onYoutube)
 			result << T("Announce.NoTwitch");
 		if (send) {
@@ -360,7 +445,7 @@ void testAnnounce()
 	}
 	if (QMessageBox::question(page, T("Announce.Test"), T("Announce.TestConfirm")) == QMessageBox::Yes) {
 		save();
-		announce(true);
+		announce(true, true);
 	}
 }
 
@@ -419,31 +504,6 @@ QString row(const QString &name, const Totals &t)
 		.arg(t.dropped)
 		.arg(t.frames > 0 ? 100.0 * t.dropped / t.frames : 0.0, 0, 'f', 1)
 		.arg(T("Fmt.MB").arg(t.bytes / 1048576.0, 0, 'f', 1));
-}
-
-// Название задают один раз на YouTube — Twitch получает его сам.
-void syncTitle()
-{
-	const QString clientId = twitch::clientId();
-	const QString channel = youtubeLink(ui.youtube->text());
-	twitch::async([clientId, channel] {
-		QString link, title;
-		if (!youtubeLive(channel, link, title))
-			return;
-		const QByteArray json =
-			QJsonDocument(QJsonObject{{"title", title.left(140)}}).toJson(QJsonDocument::Compact);
-		const Reply r = helix(clientId, "channels?broadcaster_id=%ID%", &json, "PATCH");
-		onUi([r, title] {
-			if (!r.ok()) {
-				setStatus(apiError(r));
-				return;
-			}
-			session.synced = true;
-			remember(ui.title, title);
-			save();
-			setStatus(T("Sync.Done").arg(title));
-		});
-	});
 }
 
 void writeReport()
@@ -778,6 +838,7 @@ QWidget *fullInit(const FullHooks &h)
 	auto *scroll = uiScroll(build());
 	load();
 	autosave();
+	qApp->installEventFilter(&dialogWatch);
 	twitch::listen([] { loadInfo(); });
 	if (twitch::signedIn())
 		loadInfo();
@@ -811,6 +872,7 @@ void fullTick(obs_output_t *twitch)
 		session.started = QDateTime::currentDateTime();
 		session.lagged = obs_get_lagged_frames();
 		session.announcePending = ui.announce->isChecked();
+		session.synced = !youtubePicked().isEmpty();
 		updateMarks();
 	}
 	if (live) {
@@ -821,6 +883,7 @@ void fullTick(obs_output_t *twitch)
 		if (!session.synced && second >= session.nextSync && second <= 300 && main && obs_output_active(main) &&
 		    ui.syncTitle->isChecked() && !ui.youtube->text().trimmed().isEmpty() && twitch::signedIn()) {
 			session.nextSync = second + 40;
+			session.synced = second + 40 > 300; // дальше уже не пробуем
 			syncTitle();
 		}
 		if (session.announcePending && second >= ui.delay->value()) {
@@ -834,6 +897,7 @@ void fullTick(obs_output_t *twitch)
 		}
 	} else if (session.live) {
 		session.live = false;
+		pickedAt = QDateTime();
 		writeReport();
 	}
 	obs_output_release(main);
@@ -848,6 +912,7 @@ void fullExit()
 		writeReport();
 	}
 	save();
+	qApp->removeEventFilter(&dialogWatch);
 	obs_hotkey_unregister(markKey);
 	page = nullptr;
 }

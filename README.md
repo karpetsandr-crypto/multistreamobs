@@ -113,11 +113,13 @@ so there is nothing to change before each broadcast.
 5. Keep an eye on the "Twitch: status" panel.
 6. Stop streaming in OBS; Twitch stops with it.
 
-**How the YouTube title is read (Full):** after you go live the plugin opens your channel's `…/live` page,
-without sign-in or keys, and reads the stream title. Enter your channel `@name`, and keep the stream
-**public** (not unlisted or private). "Twitch title same as on YouTube" is on by default and replaces the Twitch
-title after start. If the YouTube stream is not found, the announcement uses the Twitch title.
-The plugin never changes anything on YouTube.
+**How the YouTube title is read (Full):** from the OBS "YouTube Broadcast Setup" window. Press
+**"Create broadcast"** (or "Create broadcast and start streaming") and the plugin puts that title on Twitch at
+once and uses it in the announcement. Any privacy setting works. It needs your YouTube account connected in OBS.
+
+If you stream with a stream key, without that window, the plugin reads the title from your channel's `…/live`
+page after you go live: it needs your `@name` and a **public** stream. "Twitch title same as on YouTube" is on
+by default. The plugin never changes anything on YouTube.
 
 ### Twitch only or YouTube only
 
@@ -206,7 +208,7 @@ Leave the fields empty for a service you do not use.
 
 | Placeholder | Replaced with |
 |---|---|
-| `{title}` | YouTube stream title (Twitch title if not found) |
+| `{title}` | YouTube stream title (from Twitch only if no YouTube channel is set) |
 | `{game}` | Twitch category |
 | `{twitch}` | Twitch link |
 | `{youtube}` | Direct link to the current YouTube stream |
