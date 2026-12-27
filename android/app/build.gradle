@@ -51,4 +51,8 @@ dependencies {
     implementation files('libs/link.aar')
     // Сканер QR-кода для подключения к OBS
     implementation 'com.journeyapps:zxing-android-embedded:4.3.0'
+    // Сканер не объявляет эту зависимость сам: без неё приложение закрывается при открытии камеры
+    implementation 'androidx.core:core:1.13.1'
+    // Одна версия Kotlin для всех частей, иначе сборка падает с «Duplicate class»
+    implementation platform('org.jetbrains.kotlin:kotlin-bom:1.8.22')
 }
