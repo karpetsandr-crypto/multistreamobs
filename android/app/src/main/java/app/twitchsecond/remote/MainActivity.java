@@ -27,6 +27,11 @@ import android.widget.LinearLayout;
 
 import app.twitchsecond.mobile.Mobile;
 
+import com.google.zxing.integration.android.IntentIntegrator;
+import com.google.zxing.integration.android.IntentResult;
+
+import org.json.JSONObject;
+
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.regex.Matcher;
@@ -203,6 +208,25 @@ public class MainActivity extends Activity {
         return view;
     }
 
+    /** QR из «Показать сведения о подключении» в OBS: obsws://адрес:порт/пароль. */
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        IntentResult result = IntentIntegrator.parseActivityResult(requestCode, resultCode, data);
+        if (result == null) {
+            super.onActivityResult(requestCode, resultCode, data);
+            return;
+        }
+        if (result.getContents() == null) return; // сканирование отменили
+        Matcher m = Pattern.compile("^obsws://([^/:]+):(\\d{1,5})(?:/(.*))?$").matcher(result.getContents().trim());
+        if (!m.matches()) {
+            panel.evaluateJavascript("badQr()", null);
+            return;
+        }
+        String password = m.group(3) == null ? "" : m.group(3);
+        panel.evaluateJavascript("fillQr(" + JSONObject.quote(m.group(1)) + "," + JSONObject.quote(m.group(2)) + ","
+                + JSONObject.quote(password) + ")", null);
+    }
+
     @Override
     public void onBackPressed() {
         for (WebView v : new WebView[]{twitch, youtube}) {
@@ -252,6 +276,16 @@ public class MainActivity extends Activity {
             if (url.startsWith("https://login.tailscale.com/")) {
                 startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
             }
+        }
+
+        @JavascriptInterface
+        public void scanQr() {
+            runOnUiThread(() -> new IntentIntegrator(MainActivity.this)
+                    .setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
+                    .setPrompt(getString(R.string.scan_prompt))
+                    .setBeepEnabled(false)
+                    .setOrientationLocked(false)
+                    .initiateScan());
         }
 
         @JavascriptInterface

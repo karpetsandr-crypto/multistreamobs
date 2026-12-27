@@ -31,7 +31,7 @@ if(NOT DEPS_DIR)
 endif()
 configure_file(src/version.h.in "${CMAKE_BINARY_DIR}/generated/version.h" @ONLY)
 
-add_library(twitch-second MODULE src/plugin.cpp src/update.cpp)
+add_library(twitch-second MODULE src/plugin.cpp src/update.cpp src/twitch.cpp)
 target_include_directories(twitch-second PRIVATE "${CMAKE_BINARY_DIR}/generated" "${DEPS_DIR}/include")
 target_link_libraries(twitch-second PRIVATE "${DEPS_DIR}/lib/libcurl_imp.lib" shell32)
 target_include_directories(twitch-second PRIVATE

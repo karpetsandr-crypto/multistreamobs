@@ -12,4 +12,5 @@
     <string name="tab_control">Пульт</string>
     <string name="tab_stats">Статистика</string>
     <string name="cancel">Отмена</string>
+    <string name="scan_prompt">Наведите камеру на QR-код в OBS</string>
 </resources>

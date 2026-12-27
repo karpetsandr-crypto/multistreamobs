@@ -12,4 +12,5 @@
     <string name="tab_control">Remote</string>
     <string name="tab_stats">Stats</string>
     <string name="cancel">Cancel</string>
+    <string name="scan_prompt">Point the camera at the QR code in OBS</string>
 </resources>

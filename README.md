@@ -65,13 +65,10 @@ Everything is in **Releases**; nothing to compile.
    `twitch-second-full-setup.exe` (Full) or `twitch-second-lite-setup.exe` (Lite).
    It is not signed: in the Windows warning choose "More info" → "Run anyway".
 3. Disable other multistream plugins (such as Aitum Multistream), or Twitch may get two streams.
-4. Open OBS and enable in the **"Docks"** menu:
-   - **"Twitch: control"**
-   - **"Twitch: status"**
-   - **"Twitch: chat"**
-5. Drag the panels wherever you like. OBS remembers the layout.
+4. Open OBS. On the first run the panels appear by themselves and a **"Quick start"** window opens.
 
-If you close a panel by accident, enable it again in the "Docks" menu.
+You can drag the **"Twitch: control"**, **"Twitch: status"** and **"Twitch: chat"** panels anywhere; OBS
+remembers the layout. Bring back a closed panel from the **"Docks"** menu.
 
 ## First-time setup
 
@@ -81,45 +78,51 @@ You do this **once**. Everything is saved automatically; there is no "Save" butt
 
 Set it up as usual: OBS → "Settings" → "Stream". The plugin does not touch it.
 
-### 2. Twitch stream key
+### 2. Twitch
 
-1. On Twitch open the Creator Dashboard → "Settings" → "Stream" and copy the primary stream key.
-2. In OBS: "Twitch: control" → **"Settings"** → "Account" → paste the **stream key**.
-3. Enter your **username** there too (in Full it is filled in after you sign in to Twitch).
+Press **"Sign in to Twitch"** in the quick start window or in "Settings" → "Twitch". A browser opens:
+confirm access. **Your username and stream key are filled in automatically**; nothing to copy.
+
+The plugin asks for two permissions: manage your broadcast information and read your stream key.
+
+If you prefer not to sign in, enter them by hand: "Settings" → "Twitch" → "Username and key (manual)".
+The key is on Twitch: Creator Dashboard → "Settings" → "Stream".
 
 **The key is the password to your broadcast. Never show it on stream or send it to anyone.**
 
 ### 3. Chat and manager
 
-Sign in to your Twitch account inside the "Twitch: chat" panel and on the "Manager" tab.
+For chat, sign in to Twitch once more inside the "Twitch: chat" panel (and on the "Manager" tab).
+It is a separate sign-in because of how the Twitch website works.
 
-### 4. Twitch sign-in (Full only)
+### 4. YouTube link (Full only)
 
-Needed to change the title and category and to put them into the announcement.
-
-"Settings" → "Twitch sign-in" → **"Sign in to Twitch"**. A browser opens: confirm access.
-Your username is filled in automatically. The plugin only asks to manage your broadcast information.
-
-### 5. YouTube link (Full only)
-
-"Settings" → "Announcement: what to write" → **"Your YouTube channel"**: enter your channel `@name`.
+In the quick start window or "Settings" → "Announcement: what to write" → **"Your YouTube channel"**, enter your channel `@name`.
 The plugin builds `https://youtube.com/@name/live`, which always leads to the current stream,
 so there is nothing to change before each broadcast.
 
 ## A regular stream, step by step
 
-1. **"Stream"** tab: pick a title and category → **"Save to Twitch"** (Full).
+**YouTube is the main platform.** Set the title there once; Twitch and the announcement take it from YouTube.
+
+1. Set the title on YouTube (or in OBS when creating the broadcast). In Full you can also pick the Twitch
+   category on the **"Stream"** tab → **"Save to Twitch"**.
 2. For an announcement, tick "Send announcement on start" and choose the links (Full).
-3. Press **"Check and start"** (Full) or the usual OBS "Start Streaming" button.
+3. Press **"Check and go live"** (Full) or the usual OBS "Start Streaming" button.
 4. Twitch starts together with YouTube (if "Start together with YouTube" is on).
 5. Keep an eye on the "Twitch: status" panel.
 6. Stop streaming in OBS; Twitch stops with it.
 
-The plugin does not change the **YouTube** title or category: set those on YouTube or in OBS.
+**How the YouTube title is read (Full):** after you go live the plugin opens your channel's `…/live` page,
+without sign-in or keys, and reads the stream title. Enter your channel `@name`, and keep the stream
+**public** (not unlisted or private). "Twitch title same as on YouTube" is on by default and replaces the Twitch
+title after start. If the YouTube stream is not found, the announcement uses the Twitch title.
+The plugin never changes anything on YouTube.
 
 ### Twitch only or YouTube only
 
-- **Twitch only:** the "Start Twitch" button at the top of the control panel. It is a **real broadcast**.
+- **Twitch only:** the "Twitch only" button at the top of the control panel. It is a **real broadcast**, and the
+  plugin asks to confirm. If YouTube is already live, the same button reads "Start Twitch" and adds the second stream.
 - **YouTube only:** untick "Start together with YouTube" and start streaming in OBS.
 
 ## Panels and tabs
@@ -159,8 +162,8 @@ It watches the "Mic/Aux" devices from the OBS audio settings.
 
 | Section | Setting | Notes |
 |---|---|---|
-| Account | Twitch username | For chat, manager and the announcement link |
-| | Stream key | From Twitch settings |
+| Twitch | Sign in to Twitch | Fills in username and key |
+| | Username and key (manual) | If you prefer not to sign in |
 | Quality and start | Resolution | 1920×1080, 1280×720 or same as OBS |
 | | Video bitrate | 1000–6000 Kbps, default 6000 |
 | | Start together with YouTube | On by default |
@@ -203,10 +206,10 @@ Leave the fields empty for a service you do not use.
 
 | Placeholder | Replaced with |
 |---|---|
-| `{title}` | Twitch stream title |
+| `{title}` | YouTube stream title (Twitch title if not found) |
 | `{game}` | Twitch category |
 | `{twitch}` | Twitch link |
-| `{youtube}` | YouTube link |
+| `{youtube}` | Direct link to the current YouTube stream |
 
 If there is no data for a placeholder, or its link is unticked, **the whole line** is removed.
 
@@ -240,8 +243,9 @@ or the microphone has a problem.
 1. Install `obs-pult-full.apk` or `obs-pult-lite.apk` from Releases
    (Android asks you to allow installs from that source).
 2. In OBS: "Tools" → "WebSocket Server Settings" → enable the server and authentication.
-3. Press "Show Connect Info".
-4. Enter the PC's IP, port (usually 4455) and password in the app.
+3. Press "Show Connect Info": OBS shows a QR code.
+4. In the app press **"Scan QR code"** and point the camera at it. Address, port and password are filled in
+   (you can also type them).
 5. If it cannot connect, allow OBS through Windows Firewall on private networks.
 
 ### From another network (mobile data)
@@ -274,8 +278,9 @@ OBS must be open and the PC awake. The sign-in expires after a while; repeat it 
 | Twitch keeps dropping | Is there enough upload speed? Lower the bitrate or resolution |
 | Dropped frames | Network: lower the bitrate |
 | Skipped encoding or render lag | GPU or CPU is overloaded: lower preset, 720p, cap the game's FPS |
-| Empty chat | Enter your username on the "Settings" tab |
-| "Sign in to Twitch" | "Settings" → "Twitch sign-in" |
+| Empty chat | Sign in to Twitch on the "Settings" tab |
+| "Sign in to Twitch" or no stream key | "Settings" → "Sign in to Twitch" |
+| QR code does not scan | Allow the camera or type the details by hand |
 | Telegram: error 401 | Wrong bot token |
 | Telegram: error 400 or 403 | Wrong channel name, or the bot is not an admin |
 | Remote does not connect | OBS open, WebSocket server enabled, same password, same network or Tailscale sign-in on both |

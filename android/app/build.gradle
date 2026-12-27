@@ -49,4 +49,6 @@ android {
 dependencies {
     // Встроенный Tailscale, собирается из папки link
     implementation files('libs/link.aar')
+    // Сканер QR-кода для подключения к OBS
+    implementation 'com.journeyapps:zxing-android-embedded:4.3.0'
 }

@@ -9,6 +9,7 @@
 #include "i18n.h"
 #include "mic.h"
 #include "update.h"
+#include "twitch.h"
 #ifdef TSS_FULL
 #include "full.h"
 #endif
@@ -18,6 +19,13 @@
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDialog>
+#include <QDockWidget>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QMainWindow>
+#include <QMessageBox>
+#include <QFile>
 #include <QElapsedTimer>
 #include <QFormLayout>
 #include <QGridLayout>
@@ -70,11 +78,11 @@ struct Stream {
 // ---------- Панель настроек ----------
 
 struct Ui {
-	QLineEdit *nick, *key, *server;
+	QLineEdit *nick, *key, *server, *clientId;
 	QComboBox *encoder, *size, *preset;
 	QSpinBox *vbitrate, *abitrate;
 	QCheckBox *autoStart, *remote, *micGuard, *autoUpdate;
-	QLabel *status, *remoteStatus, *micWarning;
+	QLabel *status, *remoteStatus, *micWarning, *twitchState;
 	QPushButton *remoteLogin, *toggle, *update;
 } ui;
 
@@ -86,6 +94,8 @@ QCefWidget *chatView = nullptr;
 QCefWidget *managerView = nullptr;
 os_cpu_usage_info_t *cpu = nullptr;
 bool wanted = false;
+bool wizardDone = false;
+QPointer<QLabel> wizardState; // строка состояния входа в окне первого запуска
 
 void setStatus(const QString &text)
 {
@@ -162,6 +172,8 @@ void saveSettings()
 	os_mkdirs(dir);
 
 	obs_data_t *d = obs_data_create();
+	obs_data_set_bool(d, "wizardDone", wizardDone);
+	obs_data_set_string(d, "clientId", ui.clientId->text().trimmed().toUtf8().constData());
 	obs_data_set_string(d, "nick", ui.nick->text().trimmed().toUtf8().constData());
 	obs_data_set_string(d, "key", ui.key->text().trimmed().toUtf8().constData());
 	obs_data_set_string(d, "server", ui.server->text().trimmed().toUtf8().constData());
@@ -199,6 +211,18 @@ void loadSettings()
 	obs_data_set_default_bool(d, "micGuard", true);
 	obs_data_set_default_bool(d, "autoUpdate", true);
 
+	// Кто уже пользовался плагином, тому окно первого запуска не нужно.
+	wizardDone = obs_data_get_bool(d, "wizardDone") || !QString(obs_data_get_string(d, "key")).isEmpty();
+	QString clientId = obs_data_get_string(d, "clientId");
+	if (clientId.isEmpty()) { // раньше ID хранился в настройках полной версии
+		char *old = obs_module_config_path("full.json");
+		obs_data_t *f = obs_data_create_from_json_file_safe(old, "bak");
+		if (f)
+			clientId = obs_data_get_string(f, "clientId");
+		obs_data_release(f);
+		bfree(old);
+	}
+	ui.clientId->setText(clientId);
 	ui.nick->setText(obs_data_get_string(d, "nick"));
 	ui.key->setText(obs_data_get_string(d, "key"));
 	ui.server->setText(obs_data_get_string(d, "server"));
@@ -314,6 +338,32 @@ void updateStatus()
 			  .arg(error && *error ? QString::fromUtf8(error) : T("Status.CheckLog")));
 }
 
+// ---------- Аккаунт Twitch ----------
+
+void openPanels();
+
+void twitchStatus(const QString &text)
+{
+	if (settingsPage)
+		ui.twitchState->setText(text);
+	if (wizardState)
+		wizardState->setText(text);
+}
+
+// Ник и ключ приходят из входа в Twitch — копировать их с сайта не нужно.
+void twitchAccount(const QString &login, const QString &key)
+{
+	if (!settingsPage)
+		return;
+	if (!login.isEmpty())
+		ui.nick->setText(login);
+	// Свой вариант ключа с параметрами (например, ?bandwidthtest=true) не трогаем.
+	if (!key.isEmpty() && !ui.key->text().contains('?'))
+		ui.key->setText(key);
+	saveSettings();
+	openPanels();
+}
+
 // ---------- Панель статуса ----------
 
 struct Meter {
@@ -419,7 +469,9 @@ void updateStats()
 	twitchMeter.update(stream.output);
 
 	const bool live = stream.active();
-	ui.toggle->setText(T(live ? "Button.Stop" : "Button.Start"));
+	ui.toggle->setText(T(live                              ? "Button.Stop"
+			     : obs_frontend_streaming_active() ? "Button.Add"
+							       : "Button.Start"));
 	if (ui.toggle->property("live").toBool() != live) {
 		ui.toggle->setProperty("live", live);
 		ui.toggle->setStyle(ui.toggle->style()); // перечитать оформление
@@ -614,6 +666,8 @@ void initBrowser()
 
 // ---------- Создание док-панелей ----------
 
+void showWizard();
+
 QWidget *makeSettingsPage()
 {
 	auto *page = new QWidget();
@@ -626,14 +680,15 @@ QWidget *makeSettingsPage()
 		form->setRowWrapPolicy(QFormLayout::WrapAllRows);
 		return box;
 	};
-	QFormLayout *account, *quality, *extra, *remote;
+	QFormLayout *account, *manual, *quality, *extra, *remote;
 	QWidget *accountBox = group(account), *qualityBox = group(quality), *extraBox = group(extra),
-		*remoteBox = group(remote);
+		*remoteBox = group(remote), *manualBox = group(manual);
 
 	ui.nick = new QLineEdit(page);
 	ui.key = new QLineEdit(page);
 	ui.key->setEchoMode(QLineEdit::Password);
 	ui.server = new QLineEdit(page);
+	ui.clientId = new QLineEdit(page);
 
 	ui.encoder = new QComboBox(page);
 	const char *id = nullptr;
@@ -664,8 +719,25 @@ QWidget *makeSettingsPage()
 	ui.status = new QLabel(T("Status.Stopped"), page);
 	ui.status->setWordWrap(true);
 
-	account->addRow(T("Settings.Nick"), ui.nick);
-	account->addRow(T("Settings.Key"), ui.key);
+	auto *signIn = new QPushButton(T("Twitch.Login"), page);
+	signIn->setObjectName("primary");
+	QObject::connect(signIn, &QPushButton::clicked, page, [] {
+		saveSettings();
+		twitch::login();
+	});
+	ui.twitchState = new QLabel(page);
+	ui.twitchState->setObjectName("muted");
+	ui.twitchState->setWordWrap(true);
+	ui.twitchState->setTextInteractionFlags(Qt::TextSelectableByMouse);
+	account->addRow(signIn);
+	account->addRow(ui.twitchState);
+	if (twitch::builtInClientId())
+		ui.clientId->hide();
+	else
+		account->addRow("Client ID", ui.clientId);
+	manual->addRow(T("Settings.Nick"), ui.nick);
+	manual->addRow(T("Settings.Key"), ui.key);
+	account->addRow(uiSection(T("Section.Manual"), manualBox, false));
 	quality->addRow(T("Settings.Size"), ui.size);
 	quality->addRow(T("Settings.VideoBitrate"), ui.vbitrate);
 	quality->addRow(ui.autoStart);
@@ -695,7 +767,10 @@ QWidget *makeSettingsPage()
 	ui.autoUpdate = new QCheckBox(T("Update.Auto"), aboutBox);
 	aboutBox->layout()->addWidget(ui.autoUpdate);
 
-	layout->addWidget(uiSection(T("Section.Account"), accountBox, true));
+	auto *help = new QPushButton(T("Help.Open"), page);
+	QObject::connect(help, &QPushButton::clicked, page, [] { showWizard(); });
+	layout->addWidget(help);
+	layout->addWidget(uiSection("Twitch", accountBox, true));
 	layout->addWidget(uiSection(T("Section.Quality"), qualityBox, false));
 	layout->addWidget(uiSection(T("Section.Remote"), remoteBox, false));
 	layout->addWidget(uiSection(T("Section.Advanced"), extraBox, false));
@@ -718,7 +793,7 @@ QWidget *makeSettingsPage()
 // Подключается после загрузки настроек, чтобы загрузка сама ничего не перезаписывала.
 void connectAutosave(QWidget *page)
 {
-	for (QLineEdit *edit : {ui.nick, ui.key, ui.server})
+	for (QLineEdit *edit : {ui.nick, ui.key, ui.server, ui.clientId})
 		QObject::connect(edit, &QLineEdit::editingFinished, page, [] {
 			saveSettings();
 			openPanels();
@@ -744,6 +819,91 @@ QWidget *makeBrowserHost()
 	return host;
 }
 
+// ---------- Первый запуск и краткая инструкция ----------
+
+QPointer<QWidget> mainPanel, statsDock;
+QPointer<QDialog> wizard;
+
+// Один раз расставляет панели, чтобы их не пришлось искать в меню.
+void placeDocks()
+{
+	auto *window = qobject_cast<QMainWindow *>(static_cast<QWidget *>(obs_frontend_get_main_window()));
+	const std::pair<QWidget *, Qt::DockWidgetArea> docks[] = {{mainPanel.data(), Qt::RightDockWidgetArea},
+								  {statsDock.data(), Qt::RightDockWidgetArea},
+								  {chatHost.data(), Qt::LeftDockWidgetArea}};
+	for (const auto &[widget, area] : docks) {
+		for (QWidget *w = widget; w; w = w->parentWidget()) {
+			auto *dock = qobject_cast<QDockWidget *>(w);
+			if (!dock)
+				continue;
+			if (window) {
+				window->addDockWidget(area, dock);
+				dock->setFloating(false);
+			}
+			dock->show();
+			break;
+		}
+	}
+}
+
+void showWizard()
+{
+	if (wizard) {
+		wizard->raise();
+		wizard->activateWindow();
+		return;
+	}
+	auto *dialog = new QDialog(static_cast<QWidget *>(obs_frontend_get_main_window()));
+	wizard = dialog;
+	dialog->setAttribute(Qt::WA_DeleteOnClose);
+	dialog->setWindowTitle(T("Wizard.Title"));
+	dialog->setStyleSheet(uiStyle());
+	dialog->setMinimumWidth(420);
+	auto *layout = new QVBoxLayout(dialog);
+
+	auto label = [dialog, layout](const QString &text, const char *name = nullptr) {
+		auto *l = new QLabel(text, dialog);
+		l->setWordWrap(true);
+		if (name)
+			l->setObjectName(name);
+		layout->addWidget(l);
+		return l;
+	};
+
+	label(T("Wizard.Panels"), "muted");
+	int step = 1;
+#ifdef TSS_FULL
+	label(T("Wizard.Youtube").arg(step++), "big");
+	label(T("Hint.YouTube"));
+	auto *youtube = new QLineEdit(fullYoutube(), dialog);
+	youtube->setPlaceholderText("@name");
+	QObject::connect(youtube, &QLineEdit::editingFinished, dialog,
+			 [youtube] { fullSetYoutube(youtube->text().trimmed()); });
+	layout->addWidget(youtube);
+	QObject::connect(dialog, &QDialog::finished, dialog,
+			 [youtube] { fullSetYoutube(youtube->text().trimmed()); });
+#endif
+	label(T("Wizard.Twitch").arg(step++), "big");
+	label(T("Wizard.Step1Text"));
+	auto *signIn = new QPushButton(T("Twitch.Login"), dialog);
+	signIn->setObjectName("primary");
+	QObject::connect(signIn, &QPushButton::clicked, dialog, [] { twitch::login(); });
+	layout->addWidget(signIn);
+	signIn->setVisible(!twitch::clientId().isEmpty());
+	wizardState = label(twitch::clientId().isEmpty() ? T("Wizard.Manual") : ui.twitchState->text(), "muted");
+
+	label(T("Wizard.StepStream").arg(step), "big");
+#ifdef TSS_FULL
+	label(T("Wizard.StreamFull"));
+#else
+	label(T("Wizard.StreamLite"));
+#endif
+	auto *done = new QPushButton(T("Wizard.Done"), dialog);
+	QObject::connect(done, &QPushButton::clicked, dialog, &QDialog::accept);
+	layout->addWidget(done);
+	dialog->show();
+}
+
 void onEvent(enum obs_frontend_event event, void *)
 {
 	switch (event) {
@@ -752,6 +912,14 @@ void onEvent(enum obs_frontend_event event, void *)
 		if (settingsPage) {
 			applyLink();
 			updateCheck(false);
+			if (twitch::signedIn())
+				twitch::refreshAccount();
+			if (!wizardDone) {
+				wizardDone = true;
+				saveSettings();
+				placeDocks();
+				showWizard();
+			}
 		}
 		break;
 	case OBS_FRONTEND_EVENT_STREAMING_STARTED:
@@ -775,6 +943,7 @@ void onEvent(enum obs_frontend_event event, void *)
 		}
 		stopLink();
 		updateStop();
+		twitch::shutdown();
 		mic.release();
 		stream.release();
 		closeViews();
@@ -801,10 +970,14 @@ bool obs_module_load(void)
 // Панели создаются после загрузки всех модулей, чтобы список энкодеров был полным.
 void obs_module_post_load(void)
 {
+	// Владелец отложенных вызовов входа: живёт до выгрузки плагина.
+	static QObject context;
+	twitch::init(&context, {[] { return ui.clientId->text().trimmed(); }, twitchStatus, twitchAccount});
 	QWidget *page = makeSettingsPage();
 	settingsPage = page;
 	loadSettings();
 	connectAutosave(page);
+	ui.twitchState->setText(T(twitch::signedIn() ? "Twitch.Saved" : "Twitch.None"));
 
 	chatHost = makeBrowserHost();
 	managerHost = makeBrowserHost();
@@ -813,18 +986,24 @@ void obs_module_post_load(void)
 	statsPage = makeStatsPage();
 	cpu = os_cpu_usage_info_start();
 	auto *panel = new QWidget();
+	mainPanel = panel;
 	panel->setStyleSheet(uiStyle());
 	panel->setMinimumWidth(280);
 	auto *layout = new QVBoxLayout(panel);
 	layout->setContentsMargins(8, 8, 8, 8);
 
 	ui.toggle = new QPushButton(T("Button.Start"), panel);
-	ui.toggle->setObjectName("primary");
+	ui.toggle->setObjectName("secondary");
 	QObject::connect(ui.toggle, &QPushButton::clicked, panel, [] {
 		if (stream.active()) {
 			stopStream();
 		} else {
 			saveSettings();
+			// Без YouTube эфир пойдёт только на Twitch — переспрашиваем.
+			if (!obs_frontend_streaming_active() &&
+			    QMessageBox::question(ui.toggle, T("Button.Start"), T("Confirm.TwitchOnly")) !=
+				    QMessageBox::Yes)
+				return;
 			startStream();
 		}
 	});
@@ -848,7 +1027,7 @@ void obs_module_post_load(void)
 	tabs->addTab(uiScroll(page), T("Tab.Settings"));
 
 	obs_frontend_add_dock_by_id("twitch_second_main", obs_module_text("Dock.Main"), panel);
-	auto *statsDock = uiScroll(statsPage);
+	statsDock = uiScroll(statsPage);
 	statsDock->setStyleSheet(uiStyle());
 	statsDock->setMinimumSize(220, 200);
 	obs_frontend_add_dock_by_id("twitch_second_stats", obs_module_text("Dock.Stats"), statsDock);
@@ -869,17 +1048,10 @@ void obs_module_post_load(void)
 #ifdef TSS_FULL
 	// Разделы полной версии встают в настройки сразу после аккаунта.
 	auto *settingsLayout = static_cast<QVBoxLayout *>(page->layout());
-	static int settingsAt = 1;
+	static int settingsAt = 2; // после кнопки инструкции и раздела Twitch
 	tabs->insertTab(0,
 			fullInit({[] { return ui.nick->text().trimmed().toLower(); },
 				  [] { return !ui.key->text().trimmed().isEmpty(); },
-				  [](const QString &login) {
-					  if (login.isEmpty() || ui.nick->text().trimmed().toLower() == login)
-						  return;
-					  ui.nick->setText(login);
-					  saveSettings();
-					  openPanels();
-				  },
 				  [settingsLayout](QWidget *section) {
 					  settingsLayout->insertWidget(settingsAt++, section);
 				  }}),
