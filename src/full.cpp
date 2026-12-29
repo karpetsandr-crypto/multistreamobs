@@ -815,7 +815,47 @@ void autosave()
 	QObject::connect(ui.delay, &QSpinBox::valueChanged, page, [] { save(); });
 }
 
+// Ссылка на идущий эфир YouTube для пульта: по ней в приложении открывается чат.
+QString liveLink, liveChannel;
+qint64 liveSince = 0, liveNext = 0;
+int liveGeneration = 0; // отбрасывает ответы, пришедшие после конца эфира
+
+void watchLive(bool streaming)
+{
+	const QString channel = youtubeLink(ui.youtube->text());
+	if (!streaming || channel != liveChannel) {
+		liveChannel = channel;
+		liveLink.clear();
+		liveSince = liveNext = 0;
+		liveGeneration++;
+	}
+	if (!streaming || channel.isEmpty() || !liveLink.isEmpty())
+		return;
+	const qint64 now = QDateTime::currentSecsSinceEpoch();
+	if (now < liveNext)
+		return;
+	if (!liveSince)
+		liveSince = now;
+	// Эфир появляется на странице не сразу. Через десять минут проверяем реже.
+	liveNext = now + (now - liveSince < 600 ? 20 : 120);
+	const int generation = liveGeneration;
+	twitch::async([channel, generation] {
+		QString link, title;
+		if (!youtubeLive(channel, link, title))
+			return;
+		onUi([link, generation] {
+			if (generation == liveGeneration)
+				liveLink = link;
+		});
+	});
+}
+
 } // namespace
+
+QString fullLiveLink()
+{
+	return liveLink;
+}
 
 QString fullYoutube()
 {
@@ -864,6 +904,7 @@ void fullTick(obs_output_t *twitch)
 		return;
 	obs_output_t *main = obs_frontend_get_streaming_output();
 	const bool live = (main && obs_output_active(main)) || (twitch && obs_output_active(twitch));
+	watchLive(main && obs_output_active(main));
 
 	if (live && !session.live) {
 		session = Session();

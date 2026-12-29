@@ -328,6 +328,7 @@ async function refresh() {
     const live = !!main.outputActive, tw = !!v?.active;
     watchDrop('youtube', live); watchDrop('twitch', tw);
     if (v?.nick && native) native.nick(v.nick);
+    if (v?.youtube && native && native.youtube) native.youtube(v.youtube);
 
     const mic = v?.mic || '';
     $('mic').hidden = !mic;

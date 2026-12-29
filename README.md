@@ -240,6 +240,10 @@ From the phone you can start and stop YouTube and Twitch, record, save a replay,
 control audio, watch statistics and add markers (Full). The phone vibrates if a stream drops
 or the microphone has a problem.
 
+**Chats in the app.** The Twitch username comes from the plugin. In Full, if your YouTube `@name` is set in the
+plugin, the YouTube chat opens by itself shortly after a **public** stream starts. For an unlisted or private stream,
+or in Lite, paste the link with the stream link button.
+
 ### Connecting
 
 1. Install `obs-pult-full.apk` or `obs-pult-lite.apk` from Releases

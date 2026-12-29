@@ -151,6 +151,25 @@ public class MainActivity extends Activity {
         prefs.edit().putString("nick", nick).apply();
     }
 
+    // Значения из плагина применяются, только когда меняются: вписанное вручную не затирается каждую секунду.
+    private void autoNick(String value) {
+        if (value.equals(prefs.getString("autoNick", ""))) return;
+        prefs.edit().putString("autoNick", value).apply();
+        String before = nick;
+        setNick(value);
+        String open = twitch.getUrl();
+        if (!nick.equals(before) && open != null && open.contains("/popout/")) {
+            openTwitch("https://www.twitch.tv/popout/%s/chat?darkpopout");
+        }
+    }
+
+    private void autoVideo(String link) {
+        if (link.equals(prefs.getString("autoVideo", ""))) return;
+        prefs.edit().putString("autoVideo", link).putString("video", link).apply();
+        // Ещё не открывали вкладку YouTube — чат загрузится при первом открытии.
+        if (youtube.getUrl() != null) setVideo(link);
+    }
+
     private void setVideo(String link) {
         Matcher m = Pattern.compile("(?:v=|youtu\\.be/|/live/|/video/|^)([A-Za-z0-9_-]{11})(?:[?&/#]|$)")
                 .matcher(link.trim());
@@ -334,9 +353,13 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void nick(String value) {
-            runOnUiThread(() -> {
-                if (nick.isEmpty()) setNick(value);
-            });
+            runOnUiThread(() -> autoNick(value));
+        }
+
+        /** Плагин нашёл идущий эфир: чат YouTube переключается на него. */
+        @JavascriptInterface
+        public void youtube(String link) {
+            runOnUiThread(() -> autoVideo(link));
         }
     }
 }

@@ -16,4 +16,5 @@ void fullTick(obs_output_t *twitch);
 bool fullAddMark(const QString &label); // только из потока интерфейса
 void fullExit();
 QString fullYoutube();
+QString fullLiveLink(); // ссылка на идущий эфир YouTube или пусто
 void fullSetYoutube(const QString &value);

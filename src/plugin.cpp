@@ -519,7 +519,7 @@ struct Snapshot {
 	bool active = false, reconnecting = false, autoStart = true;
 	long long bytes = 0, frames = 0, dropped = 0, seconds = 0;
 	double congestion = 0;
-	std::string nick, status, mic;
+	std::string nick, status, mic, youtube;
 } snapshot;
 std::mutex snapshotLock;
 
@@ -532,6 +532,9 @@ void updateSnapshot()
 	next.nick = ui.nick->text().trimmed().toLower().toStdString();
 	next.status = ui.status->text().toStdString();
 	next.mic = micState;
+#ifdef TSS_FULL
+	next.youtube = fullLiveLink().toStdString();
+#endif
 	if (stream.active()) {
 		next.active = true;
 		next.reconnecting = obs_output_reconnecting(stream.output);
@@ -562,6 +565,7 @@ void onGetStatus(obs_data_t *, obs_data_t *response, void *)
 	obs_data_set_string(response, "nick", snapshot.nick.c_str());
 	obs_data_set_string(response, "status", snapshot.status.c_str());
 	obs_data_set_string(response, "mic", snapshot.mic.c_str());
+	obs_data_set_string(response, "youtube", snapshot.youtube.c_str());
 }
 
 template<typename F> void onUiThread(F action)
