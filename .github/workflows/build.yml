@@ -59,7 +59,7 @@ jobs:
       - name: Build
         run: |
           $root = (Get-Location).Path -replace '\\', '/'
-          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DCMAKE_PREFIX_PATH=$root/deps/qt" "-DOBS_SRC=$root/deps/obs-src" "-DOBS_BROWSER_SRC=$root/deps/obs-browser" "-DSIMDE_SRC=$root/deps/simde" "-DLIB_DIR=$root/deps/lib" "-DDEPS_DIR=$root/deps/obs-deps" "-DTSS_VERSION=1.2.$env:GITHUB_RUN_NUMBER" "-DTSS_REPO=$env:GITHUB_REPOSITORY" "-DTSS_FULL=$(if ('${{ matrix.edition }}' -eq 'full') { 'ON' } else { 'OFF' })"
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DCMAKE_PREFIX_PATH=$root/deps/qt" "-DOBS_SRC=$root/deps/obs-src" "-DOBS_BROWSER_SRC=$root/deps/obs-browser" "-DSIMDE_SRC=$root/deps/simde" "-DLIB_DIR=$root/deps/lib" "-DDEPS_DIR=$root/deps/obs-deps" "-DTSS_VERSION=1.2.$env:GITHUB_RUN_NUMBER" "-DTSS_REPO=$env:GITHUB_REPOSITORY" "-DTSS_TWITCH_CLIENT_ID=${{ vars.TWITCH_CLIENT_ID }}" "-DTSS_FULL=$(if ('${{ matrix.edition }}' -eq 'full') { 'ON' } else { 'OFF' })"
           if ($LASTEXITCODE) { exit 1 }
           cmake --build build --config Release
           if ($LASTEXITCODE) { exit 1 }
@@ -84,9 +84,10 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: twitch-second-${{ matrix.edition }}-setup
-          path: installer/twitch-second-${{ matrix.edition }}-setup.exe
+          name: kohan-stream-${{ matrix.edition }}-setup
+          path: installer/kohan-stream-${{ matrix.edition }}-setup.exe
           if-no-files-found: error
+          retention-days: 1
 
   android:
     runs-on: ubuntu-latest
@@ -129,13 +130,14 @@ jobs:
           TSS_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
           gradle -p android :app:assembleDebug -PtssBuild="$GITHUB_RUN_NUMBER" -PtssRepo="$GITHUB_REPOSITORY"
-          mv android/app/build/outputs/apk/lite/debug/app-lite-debug.apk obs-pult-lite.apk
-          mv android/app/build/outputs/apk/full/debug/app-full-debug.apk obs-pult-full.apk
+          mv android/app/build/outputs/apk/lite/debug/app-lite-debug.apk kohan-remote-lite.apk
+          mv android/app/build/outputs/apk/full/debug/app-full-debug.apk kohan-remote-full.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: obs-pult-apk
-          path: obs-pult-*.apk
+          name: kohan-remote-apk
+          path: kohan-remote-*.apk
           if-no-files-found: error
+          retention-days: 1
 
   release:
     needs: [windows, android]
@@ -143,6 +145,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: write
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -154,5 +157,12 @@ jobs:
         run: |
           gh release create "v1.2.${{ github.run_number }}" out/* \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "Twitch Second Stream 1.2.${{ github.run_number }}" \
+            --title "KoHan Stream 1.2.${{ github.run_number }}" \
             --notes "Lite or Full: install only one on the PC. APK is the Android remote. / Лайт или полная: ставьте на ПК только один установщик. APK - пульт для Android."
+      # Файлы уже в релизе, а копии в артефактах занимают квоту хранилища
+      - name: Delete build artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '.artifacts[].id' |
+            while read -r id; do gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"; done
