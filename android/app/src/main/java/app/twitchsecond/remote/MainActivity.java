@@ -40,6 +40,7 @@ import java.util.regex.Pattern;
 /** Вкладки: пульт и статистика (локальная страница), чат и события Twitch, чат YouTube. */
 public class MainActivity extends Activity {
     private WebView panel, twitch, youtube;
+    private Button videoButton;
     private LinearLayout twitchPage, youtubePage;
     private SharedPreferences prefs;
     private String nick = "";
@@ -86,7 +87,17 @@ public class MainActivity extends Activity {
         LinearLayout youtubeButtons = row(youtubePage);
         youtube = web();
         youtubePage.addView(youtube, new LinearLayout.LayoutParams(-1, 0, 1));
-        button(youtubeButtons, text(R.string.video_button),
+        // Чат YouTube всегда тёмный: иначе на части телефонов получается белый текст на белом.
+        youtube.setBackgroundColor(0xFF0F0F0F);
+        youtube.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                if (!url.contains("/live_chat")) return;
+                view.evaluateJavascript("document.documentElement.setAttribute('dark','');"
+                        + "document.body.style.background='#0f0f0f'", null);
+            }
+        });
+        videoButton = button(youtubeButtons, text(R.string.video_button),
                 v -> ask(text(R.string.video_title), prefs.getString("video", ""), this::setVideo));
         button(youtubeButtons, text(R.string.reload), v -> youtube.reload());
         pages.addView(youtubePage);
@@ -175,7 +186,8 @@ public class MainActivity extends Activity {
                 .matcher(link.trim());
         if (!m.find()) return;
         prefs.edit().putString("video", link.trim()).apply();
-        youtube.loadUrl("https://www.youtube.com/live_chat?is_popout=1&v=" + Uri.encode(m.group(1)));
+        videoButton.setText(link.equals(prefs.getString("autoVideo", "")) ? R.string.video_auto : R.string.video_button);
+        youtube.loadUrl("https://www.youtube.com/live_chat?is_popout=1&dark_theme=1&v=" + Uri.encode(m.group(1)));
     }
 
     private interface Answer {
@@ -203,7 +215,7 @@ public class MainActivity extends Activity {
         return layout;
     }
 
-    private void button(LinearLayout parent, String text, View.OnClickListener action) {
+    private Button button(LinearLayout parent, String text, View.OnClickListener action) {
         Button b = new Button(this);
         b.setText(text);
         b.setAllCaps(false);
@@ -215,6 +227,7 @@ public class MainActivity extends Activity {
             action.onClick(v);
         });
         parent.addView(b, new LinearLayout.LayoutParams(0, -2, 1));
+        return b;
     }
 
     private WebView web() {

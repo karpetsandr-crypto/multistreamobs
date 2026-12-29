@@ -13,4 +13,5 @@
     <string name="tab_stats">Статистика</string>
     <string name="cancel">Скасувати</string>
     <string name="scan_prompt">Наведіть камеру на QR-код в OBS</string>
+    <string name="video_auto">Ефір: авто ✓</string>
 </resources>
