@@ -141,7 +141,7 @@ void updateCheck(bool manual)
 		if (download(QString("https://api.github.com/repos/%1/releases/latest").arg(TSS_REPO), body)) {
 			obs_data_t *d = obs_data_create_from_json(body.constData());
 			obs_data_array_t *assets = d ? obs_data_get_array(d, "assets") : nullptr;
-			const QString wanted = QString("twitch-second-%1-setup.exe").arg(TSS_EDITION);
+			const QString wanted = QString("kohan-stream-%1-setup.exe").arg(TSS_EDITION);
 			for (size_t i = 0; assets && i < obs_data_array_count(assets); i++) {
 				obs_data_t *a = obs_data_array_item(assets, i);
 				if (wanted == obs_data_get_string(a, "name")) {
@@ -172,7 +172,7 @@ void updateStart()
 		ok = ok && digest ==
 				   "sha256:" + QString::fromLatin1(
 						       QCryptographicHash::hash(body, QCryptographicHash::Sha256).toHex());
-		const QString path = QDir::temp().filePath("twitch-second-update-" + version + ".exe");
+		const QString path = QDir::temp().filePath("kohan-stream-update-" + version + ".exe");
 		if (ok) {
 			QFile file(path);
 			ok = file.open(QIODevice::WriteOnly) && file.write(body) == body.size();
@@ -208,7 +208,7 @@ QWidget *updateInit(const UpdateHooks &h)
 	box = widget;
 	auto *layout = new QVBoxLayout(widget);
 	layout->setContentsMargins(0, 0, 0, 4);
-	auto *about = new QLabel(QString("Twitch Second Stream %1 (%2)\nby KoHanGL").arg(TSS_VERSION, TSS_EDITION), widget);
+	auto *about = new QLabel(QString("KoHan Stream %1 (%2)\nby KoHanGL").arg(TSS_VERSION, TSS_EDITION), widget);
 	layout->addWidget(about);
 	status = new QLabel(widget);
 	status->setObjectName("muted");

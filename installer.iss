@@ -1,6 +1,6 @@
 ﻿[Setup]
 AppId=twitch-second-obs-plugin
-AppName=Twitch Second Stream ({#Edition})
+AppName=KoHan Stream ({#Edition})
 AppVersion={#Version}
 AppPublisher=KoHanGL
 DefaultDirName={commonappdata}\obs-studio\plugins\twitch-second
@@ -9,8 +9,8 @@ DisableProgramGroupPage=yes
 PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 OutputDir=installer
-OutputBaseFilename=twitch-second-{#Edition}-setup
-UninstallDisplayName=Twitch Second Stream
+OutputBaseFilename=kohan-stream-{#Edition}-setup
+UninstallDisplayName=KoHan Stream
 
 [Languages]
 Name: "en"; MessagesFile: "compiler:Default.isl"

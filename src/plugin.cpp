@@ -1,4 +1,4 @@
-// Twitch Second Stream: второй поток на Twitch + чат и менеджер трансляции в док-панелях.
+// KoHan Stream: второй поток на Twitch + чат и менеджер трансляции в док-панелях.
 // Основные настройки OBS (YouTube) не меняются.
 #include <obs-module.h>
 #include <obs-frontend-api.h>

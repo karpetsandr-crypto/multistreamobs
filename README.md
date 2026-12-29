@@ -1,4 +1,4 @@
-# Twitch Second Stream for OBS
+# KoHan Stream for OBS
 
 **English** · [Русский](README.ru.md)
 
@@ -8,6 +8,8 @@ It comes with Twitch panels inside OBS and an Android remote.
 
 > ⚠️ **Early version.** It has not been tested in real broadcasts yet. Do a test run before an actual
 > stream. Report problems in Issues (without keys, tokens or passwords).
+
+The code was written with AI assistance (Claude), based on the ideas and direction of KoHanGL.
 
 ## Contents
 
@@ -62,7 +64,7 @@ Everything is in **Releases**; nothing to compile.
 
 1. Close OBS.
 2. Download and run **one** installer:
-   `twitch-second-full-setup.exe` (Full) or `twitch-second-lite-setup.exe` (Lite).
+   `kohan-stream-full-setup.exe` (Full) or `kohan-stream-lite-setup.exe` (Lite).
    It is not signed: in the Windows warning choose "More info" → "Run anyway".
 3. Disable other multistream plugins (such as Aitum Multistream), or Twitch may get two streams.
 4. Open OBS. On the first run the panels appear by themselves and a **"Quick start"** window opens.
@@ -225,7 +227,7 @@ If there is no data for a placeholder, or its link is unticked, **the whole line
 Full only.
 
 - A marker notes an interesting moment: a button on the "Stream" tab, on the phone, or a hotkey
-  (OBS → "Settings" → "Hotkeys" → "Twitch Second: add marker").
+  (OBS → "Settings" → "Hotkeys" → "KoHan Stream: add marker").
 - Markers can only be added while live.
 - After the stream a **report** is created with duration, average bitrate, dropped frames and
   timecodes for your YouTube description. Use "Open reports folder".
@@ -287,7 +289,7 @@ OBS must be open and the PC awake. The sign-in expires after a while; repeat it 
   "Update to …" button appears. Manual check: "Settings" → "About and updates".
 - You can also install a new version **over the old one**. Settings are kept.
 - The **app** shows an "Update to …" button by itself.
-- **Uninstall:** Windows "Settings" → "Apps" → "Twitch Second Stream". Settings stay in
+- **Uninstall:** Windows "Settings" → "Apps" → "KoHan Stream". Settings stay in
   `%APPDATA%\obs-studio\plugin_config\twitch-second\`; delete the folder if you do not need them.
 
 ## Troubleshooting
