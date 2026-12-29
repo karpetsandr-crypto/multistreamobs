@@ -10,6 +10,7 @@
 #include "mic.h"
 #include "update.h"
 #include "twitch.h"
+#include "lanip.h"
 #ifdef TSS_FULL
 #include "full.h"
 #endif
@@ -122,7 +123,7 @@ void stopLink()
 	delete linkProcess.data();
 }
 
-void showLink(const QString &state, const QString &url)
+void showLink(const QString &state, const QString &url, const QString &name = {})
 {
 	loginUrl = url;
 	ui.remoteLogin->setVisible(!url.isEmpty());
@@ -130,6 +131,9 @@ void showLink(const QString &state, const QString &url)
 				 : state == "NeedsLogin"       ? T("Link.NeedsLogin")
 				 : state == "NeedsMachineAuth" ? T("Link.NeedsAuth")
 							       : T("Link.Connecting"));
+	// Это имя выбирают в приложении, если компьютеров несколько.
+	if (state == "Running" && !name.isEmpty())
+		ui.remoteStatus->setText(ui.remoteStatus->text() + "\n" + T("Link.Name").arg(name));
 }
 
 void applyLink()
@@ -154,7 +158,7 @@ void applyLink()
 	QObject::connect(linkProcess.data(), &QProcess::readyReadStandardOutput, settingsPage, [] {
 		while (linkProcess && linkProcess->canReadLine()) {
 			const QString line = QString::fromUtf8(linkProcess->readLine()).trimmed();
-			showLink(line.section('|', 0, 0), line.section('|', 1));
+			showLink(line.section('|', 0, 0), line.section('|', 1, 1), line.section('|', 2, 2));
 		}
 	});
 	QObject::connect(linkProcess.data(), &QProcess::errorOccurred, settingsPage,
@@ -753,6 +757,13 @@ QWidget *makeSettingsPage()
 	ui.remoteStatus->setWordWrap(true);
 	ui.remoteLogin = new QPushButton(T("Link.Login"), page);
 	ui.remoteLogin->hide();
+	const std::string home = homeAddresses();
+	if (!home.empty()) {
+		auto *homeIp = new QLabel(T("Link.HomeIp").arg(QString::fromStdString(home)), page);
+		homeIp->setTextInteractionFlags(Qt::TextSelectableByMouse);
+		homeIp->setWordWrap(true);
+		remote->addRow(homeIp);
+	}
 	remote->addRow(ui.remote);
 	remote->addRow(ui.remoteStatus);
 	remote->addRow(ui.remoteLogin);

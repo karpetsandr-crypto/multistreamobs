@@ -217,13 +217,13 @@ public class MainActivity extends Activity {
             return;
         }
         if (result.getContents() == null) return; // сканирование отменили
-        Matcher m = Pattern.compile("^obsws://([^/:]+):(\\d{1,5})(?:/(.*))?$").matcher(result.getContents().trim());
+        Matcher m = Pattern.compile("^obsws://(\\[[^\\]/]+\\]|[^/]+):(\\d{1,5})(?:/(.*))?$").matcher(result.getContents().trim());
         if (!m.matches()) {
             panel.evaluateJavascript("badQr()", null);
             return;
         }
         String password = m.group(3) == null ? "" : m.group(3);
-        panel.evaluateJavascript("fillQr(" + JSONObject.quote(m.group(1)) + "," + JSONObject.quote(m.group(2)) + ","
+        panel.evaluateJavascript("fillQr(" + JSONObject.quote(m.group(1).replace("[", "").replace("]", "")) + "," + JSONObject.quote(m.group(2)) + ","
                 + JSONObject.quote(password) + ")", null);
     }
 
@@ -235,7 +235,14 @@ public class MainActivity extends Activity {
                 return;
             }
         }
-        super.onBackPressed();
+        if (!panel.isShown()) {
+            super.onBackPressed();
+            return;
+        }
+        // Сначала шаг назад в мастере подключения, и только потом выход.
+        panel.evaluateJavascript("goBack()", handled -> {
+            if (!"true".equals(handled)) MainActivity.super.onBackPressed();
+        });
     }
 
     @Override
@@ -258,8 +265,9 @@ public class MainActivity extends Activity {
 
         /** Запускает встроенный Tailscale и возвращает локальный порт, ведущий на OBS. */
         @JavascriptInterface
-        public int startRemote() {
+        public int startRemote(String pcName) {
             try {
+                Mobile.setTarget(pcName);
                 return (int) Mobile.start(getFilesDir().getAbsolutePath());
             } catch (Exception e) {
                 return -1;

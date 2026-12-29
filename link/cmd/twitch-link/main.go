@@ -34,8 +34,8 @@ func main() {
 	})
 	go func() {
 		for {
-			state, url := proxy.State(node)
-			fmt.Printf("%s|%s\n", state, url) // читает плагин
+			state, url, name := proxy.State(node)
+			fmt.Printf("%s|%s|%s\n", state, url, name) // читает плагин
 			time.Sleep(2 * time.Second)
 		}
 	}()

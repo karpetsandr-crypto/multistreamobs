@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"sync"
+	"sync/atomic"
 
 	"github.com/wlynxg/anet"
 	"tailscale.com/net/netmon"
@@ -17,7 +18,13 @@ var (
 	lock    sync.Mutex
 	current func() (string, string)
 	port    int
+	target  atomic.Value // имя компьютера в сети Tailscale
 )
+
+// SetTarget выбирает компьютер, к которому ведут новые соединения.
+func SetTarget(name string) {
+	target.Store(name)
+}
 
 // Начиная с Android 11 стандартный список сетевых интерфейсов Go недоступен.
 func interfaces() ([]netmon.Interface, error) {
@@ -36,7 +43,7 @@ func interfaces() ([]netmon.Interface, error) {
 	return result, nil
 }
 
-// Start поднимает узел и локальный порт, который ведёт на OBS домашнего компьютера.
+// Start поднимает узел и локальный порт, который ведёт на OBS выбранного компьютера.
 func Start(dir string) (int, error) {
 	lock.Lock()
 	defer lock.Unlock()
@@ -55,10 +62,17 @@ func Start(dir string) (int, error) {
 		return 0, err
 	}
 	go proxy.Serve(listener, func(ctx context.Context) (net.Conn, error) {
-		return node.Dial(ctx, "tcp", proxy.PCName+":4455")
+		name, _ := target.Load().(string)
+		if name == "" {
+			name = proxy.PCName
+		}
+		return node.Dial(ctx, "tcp", net.JoinHostPort(name, "4455"))
 	})
 	port = listener.Addr().(*net.TCPAddr).Port
-	current = func() (string, string) { return proxy.State(node) }
+	current = func() (string, string) {
+		state, url, _ := proxy.State(node)
+		return state, url
+	}
 	return port, nil
 }
 

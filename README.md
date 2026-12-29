@@ -243,20 +243,35 @@ or the microphone has a problem.
 ### Connecting
 
 1. Install `obs-pult-full.apk` or `obs-pult-lite.apk` from Releases
-   (Android asks you to allow installs from that source).
-2. In OBS: "Tools" → "WebSocket Server Settings" → enable the server and authentication.
-3. Press "Show Connect Info": OBS shows a QR code.
-4. In the app press **"Scan QR code"** and point the camera at it. Address, port and password are filled in
+   (Android asks to allow installing from this source).
+2. In the app press **"+ Add computer"**. You can keep a list of several computers.
+3. Choose **"From my network"** or **"From another network"** and follow the steps. "← Back"
+   (and the phone's back button) returns to the previous step.
+
+Next time pick the computer and press the button: it connects right away.
+
+### From your network (same Wi-Fi)
+
+1. In OBS: "Tools" → "WebSocket Server Settings" → enable the server and authentication.
+2. Press "Show Connect Info": OBS shows a QR code.
+3. In the app press **"Scan QR code"**. Address, port and password are filled in
    (you can also type them).
-5. If it cannot connect, allow OBS through Windows Firewall on private networks.
+4. If it does not connect, allow OBS through Windows Firewall on private networks.
+
+With Radmin VPN, Hamachi or another virtual network on the PC, the QR code may hold its address
+(for example `fdfd::…` or `26.…`). The app takes the password from the code; type the home IP yourself:
+the plugin shows it under "Phone remote".
 
 ### From another network (mobile data)
 
 Tailscale is built in; you do not need to install it separately.
 
 1. On the PC: "Settings" → "Phone remote" → "Remote from other networks" → "Sign in to Tailscale".
-2. In the app: "Also connect from other networks" → "Connect" → "Sign in to Tailscale".
-3. Use the **same** account both times.
+2. On the phone: "From another network" → step 2 → "Sign in to Tailscale", **the same** account.
+3. Type the WebSocket password (or scan the QR code) and press "Connect".
+
+With several computers Tailscale names them `obs-pc`, `obs-pc-1` and so on. The plugin shows the name;
+type it in the app.
 
 OBS must be open and the PC awake. The sign-in expires after a while; repeat it then.
 **Do not forward port 4455 on your router.**

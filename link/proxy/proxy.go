@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"strings"
 	"time"
 
 	"tailscale.com/tsnet"
@@ -43,17 +44,21 @@ func Serve(l net.Listener, dial func(context.Context) (net.Conn, error)) {
 	}
 }
 
-// State возвращает состояние узла и ссылку для входа, если она нужна.
-func State(node *tsnet.Server) (state, authURL string) {
+// State возвращает состояние узла, ссылку для входа (если нужна) и имя узла в сети.
+func State(node *tsnet.Server) (state, authURL, name string) {
 	client, err := node.LocalClient()
 	if err != nil {
-		return "Error", ""
+		return "Error", "", ""
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	status, err := client.StatusWithoutPeers(ctx)
 	if err != nil {
-		return "Starting", ""
+		return "Starting", "", ""
 	}
-	return status.BackendState, status.AuthURL
+	if status.Self != nil {
+		// Второй компьютер Tailscale называет obs-pc-1, это имя выбирают в приложении.
+		name, _, _ = strings.Cut(status.Self.DNSName, ".")
+	}
+	return status.BackendState, status.AuthURL, name
 }
