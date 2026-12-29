@@ -246,7 +246,7 @@ or in Lite, paste the link with the stream link button.
 
 ### Connecting
 
-1. Install `obs-pult-full.apk` or `obs-pult-lite.apk` from Releases
+1. Install `kohan-remote-full.apk` or `kohan-remote-lite.apk` from Releases
    (Android asks to allow installing from this source).
 2. In the app press **"+ Add computer"**. You can keep a list of several computers.
 3. Choose **"From my network"** or **"From another network"** and follow the steps. "← Back"

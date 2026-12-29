@@ -36,6 +36,8 @@
 #include <QUrl>
 #include <QVBoxLayout>
 
+#include <algorithm>
+#include <utility>
 #include <vector>
 
 using twitch::helix;
@@ -215,29 +217,62 @@ void loadInfo()
 	});
 }
 
-void findCategory()
+void saveInfo();
+
+// Поиск Twitch отдаёт похожие названия вперемешку: точное совпадение и начинающиеся так же ставим выше.
+int categoryRank(const QString &name, const QString &query)
+{
+	if (name.compare(query, Qt::CaseInsensitive) == 0)
+		return 0;
+	return name.startsWith(query, Qt::CaseInsensitive) ? 1 : 2;
+}
+
+// thenSave: поиск начат из «Сохранить», и при точном совпадении категория ставится сразу.
+void findCategory(bool thenSave = false)
 {
 	const QString clientId = twitch::clientId();
 	const QString query = ui.category->currentText().trimmed();
 	if (query.isEmpty())
 		return;
 	infoStatus(T("Info.Searching"));
-	twitch::async([clientId, query] {
-		const Reply r = helix(clientId, "search/categories?first=10&query=" +
-							QString::fromLatin1(QUrl::toPercentEncoding(query)));
-		onUi([r] {
+	twitch::async([clientId, query, thenSave] {
+		const QString encoded = QString::fromLatin1(QUrl::toPercentEncoding(query));
+		const Reply r = helix(clientId, "search/categories?first=100&query=" + encoded);
+		// Запрос по точному названию: в поиске нужная игра может оказаться далеко.
+		const Reply exact = helix(clientId, "games?name=" + encoded);
+		onUi([r, exact, query, thenSave] {
 			if (!r.ok()) {
 				infoStatus(apiError(r));
 				return;
 			}
-			const QJsonArray found = QJsonDocument::fromJson(r.body)["data"].toArray();
-			if (found.isEmpty()) {
+			std::vector<std::pair<QString, QString>> found; // название, id
+			auto add = [&found](const Reply &reply) {
+				for (const QJsonValue &item : QJsonDocument::fromJson(reply.body)["data"].toArray()) {
+					const std::pair<QString, QString> game{item["name"].toString(),
+									       item["id"].toString()};
+					if (std::find(found.begin(), found.end(), game) == found.end())
+						found.push_back(game);
+				}
+			};
+			if (exact.ok())
+				add(exact);
+			add(r);
+			if (found.empty()) {
 				infoStatus(T("Info.NoCategory"));
 				return;
 			}
-			// Найденное показываем первым, прежний выбор остаётся ниже.
-			for (qsizetype i = found.size() - 1; i >= 0; i--)
-				remember(ui.category, found[i]["name"].toString(), found[i]["id"].toString());
+			std::stable_sort(found.begin(), found.end(), [&query](const auto &a, const auto &b) {
+				return categoryRank(a.first, query) < categoryRank(b.first, query);
+			});
+			// Весь найденный список; прежние варианты вернутся после сохранения.
+			ui.category->clear();
+			for (const auto &game : found)
+				ui.category->addItem(game.first, game.second);
+			ui.category->setCurrentIndex(0);
+			if (thenSave && categoryRank(found.front().first, query) == 0) {
+				saveInfo();
+				return;
+			}
 			infoStatus(T("Info.Choose"));
 			ui.category->showPopup();
 		});
@@ -254,17 +289,18 @@ void saveInfo()
 		infoStatus(T("Info.NoTitle"));
 		return;
 	}
-	if (!game.isEmpty() && index < 0) {
-		findCategory(); // вписано вручную — сначала нужно выбрать из найденного
-		return;
-	}
+	const bool unknownGame = !game.isEmpty() && index < 0; // вписана вручную
 	QJsonArray tags;
+	QStringList sent;
 	static const QRegularExpression separators("[,\\s#]+"), extra("[^\\p{L}\\p{N}]");
 	for (QString tag : ui.tags->text().split(separators, Qt::SkipEmptyParts)) {
 		tag.remove(extra);
-		if (!tag.isEmpty() && tags.size() < 10)
-			tags.append(tag.left(25));
+		if (!tag.isEmpty() && tags.size() < 10 && !sent.contains(tag.left(25), Qt::CaseInsensitive)) {
+			sent << tag.left(25);
+			tags.append(sent.last());
+		}
 	}
+	// Незнакомая категория не должна мешать сохранить название и теги.
 	QJsonObject body{{"title", title.left(140)}, {"tags", tags}};
 	if (index >= 0)
 		body["game_id"] = ui.category->itemData(index).toString();
@@ -273,18 +309,23 @@ void saveInfo()
 	infoStatus(T("Info.Saving"));
 	ui.saveInfo->setEnabled(false);
 	const QString gameId = body["game_id"].toString();
-	twitch::async([clientId, json, title, game, gameId] {
+	twitch::async([clientId, json, title, game, gameId, sent, unknownGame] {
 		const Reply r = helix(clientId, "channels?broadcaster_id=%ID%", &json, "PATCH");
-		onUi([r, title, game, gameId] {
+		onUi([r, title, game, gameId, sent, unknownGame] {
 			ui.saveInfo->setEnabled(true);
 			if (!r.ok()) {
 				infoStatus(apiError(r));
 				return;
 			}
 			remember(ui.title, title);
+			ui.tags->setText(sent.join(", "));
+			if (unknownGame) {
+				findCategory(true);
+				return;
+			}
 			remember(ui.category, game, gameId);
 			save();
-			infoStatus(T("Info.Saved"));
+			infoStatus(T("Info.Saved") + (sent.isEmpty() ? QString() : "\n" + T("Info.SavedTags").arg(sent.join(", "))));
 		});
 	});
 }
@@ -597,7 +638,7 @@ void checklist()
 QByteArray history(QComboBox *box)
 {
 	QJsonArray items;
-	for (int i = 0; i < box->count(); i++)
+	for (int i = 0; i < box->count() && i < 8; i++)
 		items.append(QJsonObject{{"text", box->itemText(i)}, {"id", box->itemData(i).toString()}});
 	return QJsonDocument(items).toJson(QJsonDocument::Compact);
 }
@@ -715,6 +756,7 @@ QWidget *build()
 	QObject::connect(ui.category->lineEdit(), &QLineEdit::returnPressed, widget, [] { findCategory(); });
 	button(info, T("Info.Find"), [] { findCategory(); });
 	info->addRow(T("Info.Tags"), ui.tags = line(false));
+	QObject::connect(ui.tags, &QLineEdit::returnPressed, widget, [] { saveInfo(); });
 	ui.saveInfo = button(info, T("Info.Save"), [] { saveInfo(); });
 	ui.saveInfo->setObjectName("primary");
 	button(info, T("Info.Reload"), [] { loadInfo(); });

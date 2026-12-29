@@ -322,7 +322,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String info() {
-            String apk = getResources().getBoolean(R.bool.full_edition) ? "obs-pult-full.apk" : "obs-pult-lite.apk";
+            String apk = getResources().getBoolean(R.bool.full_edition) ? "kohan-remote-full.apk" : "kohan-remote-lite.apk";
             return "{\"version\":\"" + getString(R.string.version) + "\",\"repo\":\"" + getString(R.string.repo)
                     + "\",\"apk\":\"" + apk + "\"}";
         }

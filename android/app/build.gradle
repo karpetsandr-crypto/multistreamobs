@@ -30,13 +30,13 @@ android {
     productFlavors {
         lite {
             dimension 'edition'
-            resValue 'string', 'app_name', 'OBS Remote Lite'
+            resValue 'string', 'app_name', 'KoHan Remote Lite'
             resValue 'bool', 'full_edition', 'false'
         }
         full {
             dimension 'edition'
             applicationIdSuffix '.full'
-            resValue 'string', 'app_name', 'OBS Remote'
+            resValue 'string', 'app_name', 'KoHan Remote'
             resValue 'bool', 'full_edition', 'true'
         }
     }
