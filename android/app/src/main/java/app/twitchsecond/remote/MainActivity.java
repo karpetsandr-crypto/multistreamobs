@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.drawable.Drawable;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Bundle;
@@ -16,6 +17,7 @@ import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -62,7 +64,7 @@ public class MainActivity extends Activity {
         // Локальная страница с доступом к Java. Внешние сайты в неё не загружаются.
         panel = web();
         panel.addJavascriptInterface(new Bridge(), "Android");
-        panel.setWebViewClient(new WebViewClient() {
+        panel.setWebViewClient(new SafeClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, String url) {
                 return true;
@@ -89,7 +91,7 @@ public class MainActivity extends Activity {
         youtubePage.addView(youtube, new LinearLayout.LayoutParams(-1, 0, 1));
         // Чат YouTube всегда тёмный: иначе на части телефонов получается белый текст на белом.
         youtube.setBackgroundColor(0xFF0F0F0F);
-        youtube.setWebViewClient(new WebViewClient() {
+        youtube.setWebViewClient(new SafeClient() {
             @Override
             public void onPageFinished(WebView view, String url) {
                 if (!url.contains("/live_chat")) return;
@@ -105,13 +107,13 @@ public class MainActivity extends Activity {
         // Навигация внизу, под большим пальцем.
         tabs = row(root);
         tabs.setBackgroundColor(0xFF1F1F25);
-        button(tabs, text(R.string.tab_control), v -> showPanel("control"));
-        button(tabs, text(R.string.tab_stats), v -> showPanel("stats"));
-        button(tabs, "Twitch", v -> {
+        tab(R.drawable.tab_control, text(R.string.tab_control), v -> showPanel("control"));
+        tab(R.drawable.tab_stats, text(R.string.tab_stats), v -> showPanel("stats"));
+        tab(R.drawable.tab_chat, "Twitch", v -> {
             show(twitchPage);
             if (twitch.getUrl() == null) openTwitch("https://www.twitch.tv/popout/%s/chat?darkpopout");
         });
-        button(tabs, "YouTube", v -> {
+        tab(R.drawable.tab_video, "YouTube", v -> {
             show(youtubePage);
             if (youtube.getUrl() == null) setVideo(prefs.getString("video", ""));
         });
@@ -129,6 +131,8 @@ public class MainActivity extends Activity {
         for (int i = 0; i < tabs.getChildCount(); i++) {
             Button b = (Button) tabs.getChildAt(i);
             b.setTextColor(i == index ? 0xFFB190F5 : 0xFF9A9AA5);
+            Drawable icon = b.getCompoundDrawables()[1];
+            if (icon != null) icon.mutate().setTint(i == index ? 0xFFB190F5 : 0xFF9A9AA5);
             b.setTypeface(null, i == index ? Typeface.BOLD : Typeface.NORMAL);
         }
     }
@@ -230,12 +234,33 @@ public class MainActivity extends Activity {
         return b;
     }
 
+    /** Кнопка нижнего меню: значок над подписью. */
+    private void tab(int icon, String text, View.OnClickListener action) {
+        Button b = button(tabs, text, action);
+        b.setCompoundDrawablesWithIntrinsicBounds(0, icon, 0, 0);
+        b.setTextSize(12);
+    }
+
+    private boolean restarting;
+
+    /** Android может выгрузить движок страниц при нехватке памяти: без этого приложение вылетает. */
+    private class SafeClient extends WebViewClient {
+        @Override
+        public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+            if (!restarting) {
+                restarting = true;
+                recreate();
+            }
+            return true;
+        }
+    }
+
     private WebView web() {
         WebView view = new WebView(this);
         WebSettings s = view.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
-        view.setWebViewClient(new WebViewClient());
+        view.setWebViewClient(new SafeClient());
         CookieManager.getInstance().setAcceptThirdPartyCookies(view, true);
         return view;
     }

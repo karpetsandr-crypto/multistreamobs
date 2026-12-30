@@ -3,6 +3,8 @@
 #include "i18n.h"
 #include "twitch.h"
 #include "youtube.h"
+#include "ytads.h"
+#include "secret.h"
 #include "obsdialog.h"
 
 #include <obs-module.h>
@@ -18,6 +20,8 @@
 #include <QDialogButtonBox>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFileDialog>
+#include <QHBoxLayout>
 #include <QFormLayout>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -59,6 +63,10 @@ struct Ui {
 	QComboBox *title, *category;
 	QLineEdit *tags;
 	QPushButton *saveInfo;
+	QWidget *adRow;
+	QComboBox *adLength;
+	QPushButton *adButton, *adLogin, *adLogout;
+	QLabel *adStatus, *adDayStatus;
 } ui;
 
 // Название из окна трансляции OBS. Действует до конца эфира, но не дольше шести часов.
@@ -130,8 +138,18 @@ QByteArray toJson(const char *key1, const QString &value1, const char *key2 = nu
 // error объясняет, почему названия нет.
 bool youtubeLive(const QString &page, QString &link, QString &title, bool upcoming = false, QString *error = nullptr)
 {
-	if (page.isEmpty())
+	// Кто вошёл в YouTube, тому название и ссылку отдаёт сам YouTube — видно и эфиры «по ссылке».
+	ytads::Live live;
+	if (ytads::findLive(live, upcoming) && !live.isPrivate) {
+		link = "https://youtu.be/" + live.id;
+		title = live.title;
+		return true;
+	}
+	if (page.isEmpty()) {
+		if (error)
+			*error = T("Announce.NoYoutube");
 		return false;
+	}
 	const Reply r = http(page, nullptr, nullptr,
 			     {"User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64)", "Accept-Language: en",
 			      "Cookie: SOCS=CAI"}); // без него в Европе открывается окно согласия
@@ -390,6 +408,7 @@ public:
 
 struct Announce {
 	QString clientId, tgToken, tgChat, discord, channel, youtube, twitch, picked, text;
+	bool wantYoutube = false, signedIn = false;
 };
 
 Announce readAnnounce()
@@ -402,7 +421,9 @@ Announce readAnnounce()
 	// Без галочки (или без ника) строка со ссылкой убирается из анонса.
 	a.channel = youtubeLink(ui.youtube->text());
 	a.picked = youtubePicked();
-	if (ui.linkYoutube->isChecked())
+	a.wantYoutube = ui.linkYoutube->isChecked();
+	a.signedIn = ytads::signedIn();
+	if (a.wantYoutube)
 		a.youtube = a.channel;
 	if (ui.linkTwitch->isChecked() && !hooks.twitchNick().isEmpty())
 		a.twitch = "https://twitch.tv/" + hooks.twitchNick();
@@ -439,13 +460,13 @@ void announce(bool send, bool test = false)
 		// Предпросмотр и тест видят и запланированную трансляцию.
 		const bool onYoutube = youtubeLive(a.channel, link, youtubeTitle, !send || test, &youtubeError);
 		// Канал YouTube указан — название только оттуда, из Twitch не подставляется.
-		if (!a.channel.isEmpty())
+		if (!a.channel.isEmpty() || a.signedIn)
 			title = youtubeTitle;
 		// Название, выбранное в окне OBS, точнее и есть ещё до начала эфира.
 		if (!a.picked.isEmpty())
 			title = a.picked;
 		if (onYoutube) {
-			if (!now.youtube.isEmpty())
+			if (now.wantYoutube)
 				now.youtube = link; // прямая ссылка на этот эфир
 		}
 		const QString text = render(now, title, game);
@@ -633,6 +654,95 @@ void checklist()
 		obs_frontend_streaming_start();
 }
 
+// ---------- Реклама YouTube ----------
+
+QPointer<QDialog> adGuide;
+QPointer<QLabel> adGuideStatus;
+
+void chooseClientFile(QWidget *parent)
+{
+	const QString path = QFileDialog::getOpenFileName(parent, T("Ads.ChooseFile"), QString(), "JSON (*.json)");
+	if (!path.isEmpty())
+		ytads::loadClientFile(path);
+}
+
+void updateAds()
+{
+	if (!page)
+		return;
+	const bool ready = ytads::signedIn();
+	const int left = ytads::secondsLeft();
+	ui.adRow->setVisible(ready);
+	ui.adDayStatus->setVisible(ready);
+	ui.adButton->setEnabled(left == 0);
+	ui.adButton->setText(left > 0 ? T("Ads.Running").arg(left) : T("Ads.Show"));
+	ui.adDayStatus->setText(ytads::statusText());
+	ui.adStatus->setText(ytads::statusText().isEmpty() && ready ? T("Ads.SignedIn") : ytads::statusText());
+	ui.adLogout->setVisible(ready);
+	if (adGuide) {
+		adGuideStatus->setText(ui.adStatus->text());
+	}
+}
+
+// Пошаговая настройка прямо в OBS. Окно не блокирует работу: по пути нужен браузер.
+void showAdGuide()
+{
+	if (adGuide) {
+		adGuide->raise();
+		adGuide->activateWindow();
+		return;
+	}
+	auto *dialog = new QDialog(static_cast<QWidget *>(obs_frontend_get_main_window()));
+	adGuide = dialog;
+	dialog->setAttribute(Qt::WA_DeleteOnClose);
+	dialog->setWindowTitle(T("Ads.Guide"));
+	dialog->setStyleSheet(uiStyle());
+	dialog->resize(500, 640);
+
+	auto *body = new QWidget(dialog);
+	auto *layout = new QVBoxLayout(body);
+	auto text = [body](QVBoxLayout *into, const char *key, const char *name = nullptr) {
+		auto *label = new QLabel(T(key), body);
+		label->setWordWrap(true);
+		label->setTextFormat(Qt::RichText);
+		label->setTextInteractionFlags(Qt::TextBrowserInteraction);
+		label->setOpenExternalLinks(true);
+		if (name)
+			label->setObjectName(name);
+		into->addWidget(label);
+		return label;
+	};
+	auto button = [body](QVBoxLayout *into, const char *key, std::function<void()> action) {
+		auto *b = new QPushButton(T(key), body);
+		QObject::connect(b, &QPushButton::clicked, body, [action] { action(); });
+		into->addWidget(b);
+		return b;
+	};
+
+	text(layout, "Ads.GIntro", "muted");
+	text(layout, "Ads.GStep1", "big");
+	text(layout, "Ads.GText1");
+	text(layout, "Ads.GStep2", "big");
+	text(layout, "Ads.GText2");
+	text(layout, "Ads.GStep3", "big");
+	text(layout, "Ads.GText3");
+	button(layout, "Ads.ChooseFile", [dialog] { chooseClientFile(dialog); });
+	button(layout, "Ads.SignIn", [] { ytads::login(); })->setObjectName("primary");
+	adGuideStatus = text(layout, "Ads.GIntro", "muted");
+	text(layout, "Ads.GUse");
+
+	auto *help = new QWidget(body);
+	auto *helpLayout = new QVBoxLayout(help);
+	text(helpLayout, "Ads.GHelp");
+	layout->addWidget(uiSection(T("Ads.GHelpTitle"), help, false));
+	layout->addStretch();
+
+	auto *outer = new QVBoxLayout(dialog);
+	outer->addWidget(uiScroll(body));
+	updateAds();
+	dialog->show();
+}
+
 // ---------- Настройки и панель ----------
 
 QByteArray history(QComboBox *box)
@@ -656,14 +766,15 @@ void save()
 	auto set = [d](const char *name, const QString &value) {
 		obs_data_set_string(d, name, value.toUtf8().constData());
 	};
-	set("tgToken", ui.tgToken->text());
+	set("tgToken", sealSecret(ui.tgToken->text()));
 	set("tgChat", ui.tgChat->text());
-	set("discord", ui.discord->text());
+	set("discord", sealSecret(ui.discord->text()));
 	set("youtube", ui.youtube->text());
 	set("message", ui.message->toPlainText());
 	set("manual", ui.manual->toPlainText());
 	set("titles", QString::fromUtf8(history(ui.title)));
 	set("categories", QString::fromUtf8(history(ui.category)));
+	obs_data_set_int(d, "adLength", ui.adLength->currentData().toInt());
 	obs_data_set_bool(d, "announce", ui.announce->isChecked());
 	obs_data_set_bool(d, "linkYoutube", ui.linkYoutube->isChecked());
 	obs_data_set_bool(d, "linkTwitch", ui.linkTwitch->isChecked());
@@ -685,26 +796,38 @@ void load()
 				    obs_module_text("Template.Message"));
 	obs_data_set_default_string(d, "manual", obs_module_text("Template.Checklist"));
 	obs_data_set_default_int(d, "delay", 60);
+	obs_data_set_default_int(d, "adLength", 60);
 	obs_data_set_default_bool(d, "linkYoutube", true);
 	obs_data_set_default_bool(d, "linkTwitch", true);
 	obs_data_set_default_bool(d, "syncTitle", true);
-	ui.tgToken->setText(field(d, "tgToken"));
+	ui.tgToken->setText(openSecret(field(d, "tgToken")));
 	ui.tgChat->setText(field(d, "tgChat"));
-	ui.discord->setText(field(d, "discord"));
+	ui.discord->setText(openSecret(field(d, "discord")));
 	ui.youtube->setText(field(d, "youtube"));
 	ui.message->setPlainText(field(d, "message"));
 	ui.manual->setPlainText(field(d, "manual"));
 	restore(ui.title, field(d, "titles"));
 	restore(ui.category, field(d, "categories"));
+	ui.adLength->setCurrentIndex(ui.adLength->findData((int)obs_data_get_int(d, "adLength")));
 	ui.announce->setChecked(obs_data_get_bool(d, "announce"));
 	ui.linkYoutube->setChecked(obs_data_get_bool(d, "linkYoutube"));
 	ui.syncTitle->setChecked(obs_data_get_bool(d, "syncTitle"));
 	ui.linkTwitch->setChecked(obs_data_get_bool(d, "linkTwitch"));
 	ui.delay->setValue((int)obs_data_get_int(d, "delay"));
+	// Открытые значения из прошлой версии перешифровываются сразу (дважды — и копия .bak).
+	const auto plain = [d](const char *name) {
+		const QString value = field(d, name);
+		return !value.isEmpty() && !isSealed(value);
+	};
+	const bool reseal = plain("tgToken") || plain("discord");
 	obs_data_array_t *keys = obs_data_get_array(d, "markKey");
 	obs_hotkey_load(markKey, keys);
 	obs_data_array_release(keys);
 	obs_data_release(d);
+	if (reseal) {
+		save();
+		save();
+	}
 }
 
 QWidget *build()
@@ -776,15 +899,31 @@ QWidget *build()
 	ui.linkTwitch = new QCheckBox(T("Announce.LinkTwitch"), widget);
 	ui.linkYoutube = new QCheckBox(T("Announce.LinkYouTube"), widget);
 	ui.syncTitle = new QCheckBox(T("Sync.Title"), widget);
-	layout->addWidget(hint("Sync.Hint"));
-	layout->addWidget(ui.syncTitle);
-	layout->addWidget(ui.announce);
+	auto *before = new QWidget(widget);
+	auto *beforeLayout = new QVBoxLayout(before);
+	beforeLayout->setContentsMargins(0, 0, 0, 4);
+	beforeLayout->addWidget(hint("Sync.Hint"));
+	beforeLayout->addWidget(ui.syncTitle);
+	beforeLayout->addWidget(ui.announce);
 	auto *links = new QVBoxLayout();
 	links->setContentsMargins(22, 0, 0, 0);
 	links->addWidget(ui.linkYoutube);
 	links->addWidget(ui.linkTwitch);
-	layout->addLayout(links);
-	button(layout, T("Assist.CheckStart"), [] { checklist(); })->setObjectName("primary");
+	beforeLayout->addLayout(links);
+	// Видна только после входа в YouTube (раздел в настройках).
+	ui.adRow = new QWidget(widget);
+	auto *ad = new QHBoxLayout(ui.adRow);
+	ad->setContentsMargins(0, 0, 0, 0);
+	ui.adLength = new QComboBox(widget);
+	for (int seconds : {30, 60, 90, 120, 180})
+		ui.adLength->addItem(QString::number(seconds) + T("Suffix.Sec"), seconds);
+	ad->addWidget(ui.adLength);
+	ui.adButton = button(ad, T("Ads.Show"), [] { ytads::insert(ui.adLength->currentData().toInt()); });
+	layout->addWidget(ui.adRow);
+	ui.adDayStatus = new QLabel(widget);
+	ui.adDayStatus->setWordWrap(true);
+	layout->addWidget(ui.adDayStatus);
+	layout->addWidget(uiSection(T("Section.Before"), before, false));
 	layout->addWidget(uiSection(T("Section.Info"), infoBox, true));
 
 	QFormLayout *marks;
@@ -838,10 +977,22 @@ QWidget *build()
 
 	items->addRow(T("Check.Items"), ui.manual = text());
 
-	hooks.addSettings(uiSection(T("Section.Announce"), announceBox, false));
-	hooks.addSettings(uiSection("Telegram", telegramBox, false));
-	hooks.addSettings(uiSection("Discord", discordBox, false));
-	hooks.addSettings(uiSection(T("Section.Checklist"), itemsBox, false));
+	QFormLayout *ads;
+	QWidget *adsBox = group(ads);
+	ads->addRow(hint("Ads.Hint"));
+	button(ads, T("Ads.Guide"), [] { showAdGuide(); })->setObjectName("primary");
+	button(ads, T("Ads.ChooseFile"), [] { chooseClientFile(page); });
+	ui.adLogin = button(ads, T("Ads.SignIn"), [] { ytads::login(); });
+	ui.adLogout = button(ads, T("Ads.SignOut"), [] { ytads::logout(); });
+	ui.adStatus = new QLabel(widget);
+	ui.adStatus->setWordWrap(true);
+	ads->addRow(ui.adStatus);
+
+	hooks.addSettings(uiSection(T("Ads.Section"), adsBox, false), true);
+	hooks.addSettings(uiSection("Telegram", telegramBox, false), true);
+	hooks.addSettings(uiSection("Discord", discordBox, false), true);
+	hooks.addSettings(uiSection(T("Section.Announce"), announceBox, false), false);
+	hooks.addSettings(uiSection(T("Section.Checklist"), itemsBox, false), false);
 	return widget;
 }
 
@@ -855,12 +1006,15 @@ void autosave()
 	for (QPlainTextEdit *edit : {ui.message, ui.manual})
 		QObject::connect(edit, &QPlainTextEdit::textChanged, page, [] { save(); });
 	QObject::connect(ui.delay, &QSpinBox::valueChanged, page, [] { save(); });
+	QObject::connect(ui.adLength, &QComboBox::activated, page, [] { save(); });
 }
 
 // Ссылка на идущий эфир YouTube для пульта: по ней в приложении открывается чат.
 QString liveLink, liveChannel;
 qint64 liveSince = 0, liveNext = 0;
 int liveGeneration = 0; // отбрасывает ответы, пришедшие после конца эфира
+int liveViewers = -1;
+qint64 viewersNext = 0;
 
 void watchLive(bool streaming)
 {
@@ -869,10 +1023,27 @@ void watchLive(bool streaming)
 		liveChannel = channel;
 		liveLink.clear();
 		liveSince = liveNext = 0;
+		liveViewers = -1;
 		liveGeneration++;
 	}
-	if (!streaming || channel.isEmpty() || !liveLink.isEmpty())
+	if (!streaming || (channel.isEmpty() && !ytads::signedIn()))
 		return;
+	if (!liveLink.isEmpty()) {
+		const qint64 time = QDateTime::currentSecsSinceEpoch();
+		if (!ytads::signedIn() || time < viewersNext)
+			return;
+		viewersNext = time + 30;
+		const QString id = liveLink.section('/', -1);
+		const int current = liveGeneration;
+		twitch::async([id, current] {
+			const int count = ytads::viewers(id);
+			onUi([count, current] {
+				if (current == liveGeneration)
+					liveViewers = count;
+			});
+		});
+		return;
+	}
 	const qint64 now = QDateTime::currentSecsSinceEpoch();
 	if (now < liveNext)
 		return;
@@ -883,7 +1054,10 @@ void watchLive(bool streaming)
 	const int generation = liveGeneration;
 	twitch::async([channel, generation] {
 		QString link, title;
-		if (!youtubeLive(channel, link, title))
+		ytads::Live live; // свой эфир нужен чату и зрителям, даже если он приватный
+		if (ytads::findLive(live, false))
+			link = "https://youtu.be/" + live.id;
+		else if (!youtubeLive(channel, link, title))
 			return;
 		onUi([link, generation] {
 			if (generation == liveGeneration)
@@ -893,6 +1067,30 @@ void watchLive(bool streaming)
 }
 
 } // namespace
+
+void fullAd(int seconds)
+{
+	if (page)
+		ytads::insert(seconds);
+}
+
+FullAdState fullAdState()
+{
+	if (!page)
+		return {};
+	return {ytads::signedIn(), ytads::secondsLeft(), ytads::statusText()};
+}
+
+void fullStart()
+{
+	if (page)
+		checklist();
+}
+
+int fullViewers()
+{
+	return liveViewers;
+}
 
 QString fullLiveLink()
 {
@@ -920,6 +1118,8 @@ QWidget *fullInit(const FullHooks &h)
 	auto *scroll = uiScroll(build());
 	load();
 	autosave();
+	ytads::init(page, [] { updateAds(); });
+	updateAds();
 	qApp->installEventFilter(&dialogWatch);
 	twitch::listen([] { loadInfo(); });
 	if (twitch::signedIn())
@@ -947,6 +1147,7 @@ void fullTick(obs_output_t *twitch)
 	obs_output_t *main = obs_frontend_get_streaming_output();
 	const bool live = (main && obs_output_active(main)) || (twitch && obs_output_active(twitch));
 	watchLive(main && obs_output_active(main));
+	updateAds();
 
 	if (live && !session.live) {
 		session = Session();
@@ -964,7 +1165,8 @@ void fullTick(obs_output_t *twitch)
 		session.twitch.sample(twitch, second);
 		// Эфир на YouTube появляется не сразу: пробуем несколько раз в первые пять минут.
 		if (!session.synced && second >= session.nextSync && second <= 300 && main && obs_output_active(main) &&
-		    ui.syncTitle->isChecked() && !ui.youtube->text().trimmed().isEmpty() && twitch::signedIn()) {
+		    ui.syncTitle->isChecked() && (!ui.youtube->text().trimmed().isEmpty() || ytads::signedIn()) &&
+		    twitch::signedIn()) {
 			session.nextSync = second + 40;
 			session.synced = second + 40 > 300; // дальше уже не пробуем
 			syncTitle();

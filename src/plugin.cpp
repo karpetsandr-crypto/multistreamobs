@@ -11,6 +11,7 @@
 #include "update.h"
 #include "twitch.h"
 #include "lanip.h"
+#include "secret.h"
 #ifdef TSS_FULL
 #include "full.h"
 #endif
@@ -22,6 +23,8 @@
 #include <QComboBox>
 #include <QDialog>
 #include <QDockWidget>
+#include <QHBoxLayout>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMainWindow>
@@ -84,7 +87,8 @@ struct Ui {
 	QSpinBox *vbitrate, *abitrate;
 	QCheckBox *autoStart, *remote, *micGuard, *autoUpdate;
 	QLabel *status, *remoteStatus, *micWarning, *twitchState;
-	QPushButton *remoteLogin, *toggle, *update;
+	QPushButton *remoteLogin, *toggle, *update, *go;
+	QLabel *youtubeChip, *twitchChip;
 } ui;
 
 QPointer<QWidget> settingsPage, chatHost, managerHost;
@@ -95,6 +99,8 @@ QCefWidget *chatView = nullptr;
 QCefWidget *managerView = nullptr;
 os_cpu_usage_info_t *cpu = nullptr;
 bool wanted = false;
+int twitchViewers = -1;
+qint64 viewersNext = 0;
 bool wizardDone = false;
 QPointer<QLabel> wizardState; // строка состояния входа в окне первого запуска
 
@@ -179,7 +185,7 @@ void saveSettings()
 	obs_data_set_bool(d, "wizardDone", wizardDone);
 	obs_data_set_string(d, "clientId", ui.clientId->text().trimmed().toUtf8().constData());
 	obs_data_set_string(d, "nick", ui.nick->text().trimmed().toUtf8().constData());
-	obs_data_set_string(d, "key", ui.key->text().trimmed().toUtf8().constData());
+	obs_data_set_string(d, "key", sealSecret(ui.key->text().trimmed()).toUtf8().constData());
 	obs_data_set_string(d, "server", ui.server->text().trimmed().toUtf8().constData());
 	obs_data_set_string(d, "encoder", ui.encoder->currentData().toString().toUtf8().constData());
 	obs_data_set_int(d, "size", ui.size->currentIndex());
@@ -207,7 +213,6 @@ void loadSettings()
 		d = obs_data_create();
 
 	obs_data_set_default_string(d, "server", "rtmp://live.twitch.tv/app");
-	obs_data_set_default_string(d, "encoder", "obs_nvenc_h264_tex");
 	obs_data_set_default_string(d, "preset", "p5");
 	obs_data_set_default_int(d, "vbitrate", 6000);
 	obs_data_set_default_int(d, "abitrate", 160);
@@ -228,9 +233,16 @@ void loadSettings()
 	}
 	ui.clientId->setText(clientId);
 	ui.nick->setText(obs_data_get_string(d, "nick"));
-	ui.key->setText(obs_data_get_string(d, "key"));
+	const QString key = QString::fromUtf8(obs_data_get_string(d, "key"));
+	ui.key->setText(openSecret(key));
 	ui.server->setText(obs_data_get_string(d, "server"));
+	// Без выбора пользователя берётся аппаратный энкодер той видеокарты, что стоит в компьютере.
 	int i = ui.encoder->findData(QString(obs_data_get_string(d, "encoder")));
+	for (const char *id : {"obs_nvenc_h264_tex", "jim_nvenc", "h264_texture_amf", "obs_qsv11_v2", "obs_qsv11",
+			       "obs_x264"}) {
+		if (i < 0)
+			i = ui.encoder->findData(QString(id));
+	}
 	ui.encoder->setCurrentIndex(i < 0 ? 0 : i);
 	ui.size->setCurrentIndex((int)obs_data_get_int(d, "size"));
 	ui.preset->setCurrentText(obs_data_get_string(d, "preset"));
@@ -241,6 +253,11 @@ void loadSettings()
 	ui.micGuard->setChecked(obs_data_get_bool(d, "micGuard"));
 	ui.autoUpdate->setChecked(obs_data_get_bool(d, "autoUpdate"));
 	obs_data_release(d);
+	// Ключ из прошлой версии перезаписывается зашифрованным (дважды — и копия .bak).
+	if (!key.isEmpty() && !isSealed(key)) {
+		saveSettings();
+		saveSettings();
+	}
 }
 
 void startStream()
@@ -371,7 +388,7 @@ void twitchAccount(const QString &login, const QString &key)
 // ---------- Панель статуса ----------
 
 struct Meter {
-	QLabel *state, *time, *bitrate, *dropped, *total;
+	QLabel *state, *time, *bitrate, *dropped, *total, *viewers;
 	QElapsedTimer clock, sample;
 	uint64_t bytes = 0;
 
@@ -434,7 +451,7 @@ QWidget *makeStatsPage()
 {
 	auto *page = new QWidget();
 	auto *layout = new QVBoxLayout(page);
-	const char *captions[] = {"Stats.Time", "Stats.Bitrate", "Stats.Dropped", "Stats.Sent"};
+	const char *captions[] = {"Stats.Time", "Stats.Bitrate", "Stats.Dropped", "Stats.Sent", "Stats.Viewers"};
 
 	for (Meter *m : {&youtubeMeter, &twitchMeter}) {
 		auto *card = new QFrame(page);
@@ -445,8 +462,8 @@ QWidget *makeStatsPage()
 		grid->addWidget(name, 0, 0);
 		m->state = new QLabel(T("Meter.Offline"), card);
 		grid->addWidget(m->state, 0, 1, Qt::AlignRight);
-		QLabel **cells[] = {&m->time, &m->bitrate, &m->dropped, &m->total};
-		for (int row = 0; row < 4; row++) {
+		QLabel **cells[] = {&m->time, &m->bitrate, &m->dropped, &m->total, &m->viewers};
+		for (int row = 0; row < 5; row++) {
 			auto *caption = new QLabel(T(captions[row]), card);
 			caption->setObjectName("muted");
 			grid->addWidget(caption, row + 1, 0);
@@ -463,23 +480,82 @@ QWidget *makeStatsPage()
 	return page;
 }
 
+int youtubeViewers()
+{
+#ifdef TSS_FULL
+	return fullViewers();
+#else
+	return -1;
+#endif
+}
+
+void pollViewers()
+{
+	if (!stream.active() || !twitch::signedIn()) {
+		twitchViewers = -1;
+		viewersNext = 0;
+		return;
+	}
+	const qint64 now = QDateTime::currentSecsSinceEpoch();
+	if (now < viewersNext)
+		return;
+	viewersNext = now + 30;
+	const QString id = twitch::clientId();
+	twitch::async([id] {
+		const twitch::Reply r = twitch::helix(id, "streams?user_id=%ID%");
+		const QJsonValue live = QJsonDocument::fromJson(r.body)["data"][0];
+		// Пока Twitch не объявил эфир, список пуст.
+		const int count = r.ok() && live.isObject() ? live["viewer_count"].toInt() : -1;
+		twitch::post([count] {
+			if (stream.active())
+				twitchViewers = count;
+		});
+	});
+}
+
+// Строка под главной кнопкой: кто в эфире и сколько смотрит.
+void updateChip(QLabel *chip, const char *name, bool live, bool reconnecting, int viewers)
+{
+	QString text = QString("● ") + name;
+	if (live && viewers >= 0)
+		text += QString("  👁 %1").arg(viewers);
+	chip->setText(text);
+	chip->setStyleSheet(!live ? "color: gray" : reconnecting ? "color: #e0a000" : "color: #30b050");
+}
+
+void setButton(QPushButton *button, const QString &text, bool live)
+{
+	button->setText(text);
+	if (button->property("live").toBool() != live) {
+		button->setProperty("live", live);
+		button->setStyle(button->style()); // перечитать оформление
+	}
+}
+
 void updateStats()
 {
 	if (!statsPage)
 		return;
+	pollViewers();
 	obs_output_t *main = obs_frontend_get_streaming_output();
 	youtubeMeter.update(main);
+	const bool mainLive = main && obs_output_active(main);
+	const bool live = stream.active();
+	const int watching = youtubeViewers();
+	updateChip(ui.youtubeChip, "YouTube", mainLive, mainLive && obs_output_reconnecting(main), watching);
+	updateChip(ui.twitchChip, "Twitch", live, live && obs_output_reconnecting(stream.output), twitchViewers);
+	youtubeMeter.viewers->setText(mainLive && watching >= 0 ? QString::number(watching) : "—");
+	twitchMeter.viewers->setText(live && twitchViewers >= 0 ? QString::number(twitchViewers) : "—");
 	obs_output_release(main);
 	twitchMeter.update(stream.output);
 
-	const bool live = stream.active();
-	ui.toggle->setText(T(live                              ? "Button.Stop"
-			     : obs_frontend_streaming_active() ? "Button.Add"
-							       : "Button.Start"));
-	if (ui.toggle->property("live").toBool() != live) {
-		ui.toggle->setProperty("live", live);
-		ui.toggle->setStyle(ui.toggle->style()); // перечитать оформление
-	}
+	const bool onAir = live || obs_frontend_streaming_active();
+	setButton(ui.go, T(onAir ? "Button.StopAll" : "Button.Go"), onAir);
+	setButton(ui.toggle,
+		  T(live                              ? "Button.Stop"
+		    : obs_frontend_streaming_active() ? "Button.Add"
+						      : "Button.Start"),
+		  live);
 
 	video_t *video = obs_get_video();
 	systemLabel->setText(T("Stats.System")
@@ -519,7 +595,9 @@ struct Snapshot {
 	bool active = false, reconnecting = false, autoStart = true;
 	long long bytes = 0, frames = 0, dropped = 0, seconds = 0;
 	double congestion = 0;
-	std::string nick, status, mic, youtube;
+	std::string nick, status, mic, youtube, adStatus;
+	bool adReady = false;
+	int adLeft = 0, youtubeViewers = -1, twitchViewers = -1;
 } snapshot;
 std::mutex snapshotLock;
 
@@ -532,8 +610,14 @@ void updateSnapshot()
 	next.nick = ui.nick->text().trimmed().toLower().toStdString();
 	next.status = ui.status->text().toStdString();
 	next.mic = micState;
+	next.youtubeViewers = youtubeViewers();
+	next.twitchViewers = twitchViewers;
 #ifdef TSS_FULL
 	next.youtube = fullLiveLink().toStdString();
+	const FullAdState ad = fullAdState();
+	next.adReady = ad.ready;
+	next.adLeft = ad.left;
+	next.adStatus = ad.status.toStdString();
 #endif
 	if (stream.active()) {
 		next.active = true;
@@ -566,6 +650,11 @@ void onGetStatus(obs_data_t *, obs_data_t *response, void *)
 	obs_data_set_string(response, "status", snapshot.status.c_str());
 	obs_data_set_string(response, "mic", snapshot.mic.c_str());
 	obs_data_set_string(response, "youtube", snapshot.youtube.c_str());
+	obs_data_set_bool(response, "adReady", snapshot.adReady);
+	obs_data_set_int(response, "adLeft", snapshot.adLeft);
+	obs_data_set_string(response, "adStatus", snapshot.adStatus.c_str());
+	obs_data_set_int(response, "youtubeViewers", snapshot.youtubeViewers);
+	obs_data_set_int(response, "twitchViewers", snapshot.twitchViewers);
 }
 
 template<typename F> void onUiThread(F action)
@@ -589,6 +678,12 @@ void onMark(obs_data_t *request, obs_data_t *, void *)
 {
 	const QString label = QString::fromUtf8(obs_data_get_string(request, "label"));
 	onUiThread([label] { fullAddMark(label); });
+}
+
+void onAd(obs_data_t *request, obs_data_t *, void *)
+{
+	const int seconds = (int)obs_data_get_int(request, "seconds");
+	onUiThread([seconds] { fullAd(seconds); });
 }
 #endif
 
@@ -614,6 +709,7 @@ void registerRemote()
 	obs_websocket_vendor_register_request(vendor, "SetAuto", onSetAuto, nullptr);
 #ifdef TSS_FULL
 	obs_websocket_vendor_register_request(vendor, "Mark", onMark, nullptr);
+	obs_websocket_vendor_register_request(vendor, "Ad", onAd, nullptr);
 #endif
 }
 
@@ -754,6 +850,11 @@ QWidget *makeSettingsPage()
 	extra->addRow(T("Settings.Preset"), ui.preset);
 	extra->addRow(T("Settings.AudioBitrate"), ui.abitrate);
 	extra->addRow(T("Settings.Server"), ui.server);
+	auto presets = [extra] {
+		extra->setRowVisible(ui.preset, ui.encoder->currentData().toString().contains("nvenc"));
+	};
+	QObject::connect(ui.encoder, &QComboBox::currentIndexChanged, page, presets);
+	presets();
 
 	ui.remote = new QCheckBox(T("Settings.Remote"), page);
 	ui.remoteStatus = new QLabel(T("Link.Off"), page);
@@ -785,10 +886,29 @@ QWidget *makeSettingsPage()
 	auto *help = new QPushButton(T("Help.Open"), page);
 	QObject::connect(help, &QPushButton::clicked, page, [] { showWizard(); });
 	layout->addWidget(help);
+	auto heading = [page, layout](const char *key) {
+		auto *label = new QLabel(T(key), page);
+		label->setObjectName("heading");
+		layout->addWidget(label);
+	};
+	auto slot = [page, layout](const char *name) {
+		auto *box = new QWidget(page);
+		box->setObjectName(name);
+		auto *inner = new QVBoxLayout(box);
+		inner->setContentsMargins(0, 0, 0, 0);
+		layout->addWidget(box);
+		return inner;
+	};
+	heading("Group.Accounts");
 	layout->addWidget(uiSection("Twitch", accountBox, true));
+	slot("connections"); // сюда полная версия добавляет YouTube, Telegram, Discord
+	heading("Group.Stream");
+	slot("streaming");
 	layout->addWidget(uiSection(T("Section.Quality"), qualityBox, false));
-	layout->addWidget(uiSection(T("Section.Remote"), remoteBox, false));
 	layout->addWidget(uiSection(T("Section.Advanced"), extraBox, false));
+	heading("Group.Remote");
+	layout->addWidget(uiSection(T("Section.Remote"), remoteBox, false));
+	heading("Group.About");
 	layout->addWidget(uiSection(T("Section.About"), aboutBox, false));
 	auto *note = new QLabel(T("Settings.Note"), page);
 	note->setObjectName("muted");
@@ -1007,6 +1127,30 @@ void obs_module_post_load(void)
 	auto *layout = new QVBoxLayout(panel);
 	layout->setContentsMargins(8, 8, 8, 8);
 
+	ui.go = new QPushButton(T("Button.Go"), panel);
+	ui.go->setObjectName("primary");
+	ui.go->setMinimumHeight(46);
+	QObject::connect(ui.go, &QPushButton::clicked, panel, [] {
+		if (obs_frontend_streaming_active() || stream.active()) {
+			if (QMessageBox::question(ui.go, T("Button.StopAll"), T("Confirm.StopAll")) != QMessageBox::Yes)
+				return;
+			obs_frontend_streaming_stop();
+			stopStream();
+			return;
+		}
+		saveSettings();
+#ifdef TSS_FULL
+		fullStart();
+#else
+		obs_frontend_streaming_start();
+#endif
+	});
+	layout->addWidget(ui.go);
+	auto *chips = new QHBoxLayout();
+	chips->addWidget(ui.youtubeChip = new QLabel("● YouTube", panel), 0, Qt::AlignHCenter);
+	chips->addWidget(ui.twitchChip = new QLabel("● Twitch", panel), 0, Qt::AlignHCenter);
+	layout->addLayout(chips);
+
 	ui.toggle = new QPushButton(T("Button.Start"), panel);
 	ui.toggle->setObjectName("secondary");
 	QObject::connect(ui.toggle, &QPushButton::clicked, panel, [] {
@@ -1062,13 +1206,13 @@ void obs_module_post_load(void)
 	registerRemote();
 #ifdef TSS_FULL
 	// Разделы полной версии встают в настройки сразу после аккаунта.
-	auto *settingsLayout = static_cast<QVBoxLayout *>(page->layout());
-	static int settingsAt = 2; // после кнопки инструкции и раздела Twitch
+	auto *connections = static_cast<QVBoxLayout *>(page->findChild<QWidget *>("connections")->layout());
+	auto *streaming = static_cast<QVBoxLayout *>(page->findChild<QWidget *>("streaming")->layout());
 	tabs->insertTab(0,
 			fullInit({[] { return ui.nick->text().trimmed().toLower(); },
 				  [] { return !ui.key->text().trimmed().isEmpty(); },
-				  [settingsLayout](QWidget *section) {
-					  settingsLayout->insertWidget(settingsAt++, section);
+				  [connections, streaming](QWidget *section, bool connection) {
+					  (connection ? connections : streaming)->addWidget(section);
 				  }}),
 			T("Tab.Assistant"));
 	tabs->setCurrentIndex(0);

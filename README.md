@@ -6,8 +6,8 @@ An OBS Studio plugin that streams to **YouTube and Twitch at the same time** fro
 YouTube is set up in OBS as usual, while Twitch has its own quality settings in the plugin.
 It comes with Twitch panels inside OBS and an Android remote.
 
-> ⚠️ **Early version.** It has not been tested in real broadcasts yet. Do a test run before an actual
-> stream. Report problems in Issues (without keys, tokens or passwords).
+> A young project. Do a test run before an important stream. Report problems in Issues
+> (without keys, tokens or passwords).
 
 The code was written with AI assistance (Claude), based on the ideas and direction of KoHanGL.
 
@@ -21,6 +21,7 @@ The code was written with AI assistance (Claude), based on the ideas and directi
 6. [Panels and tabs](#panels-and-tabs)
 7. [All settings](#all-settings)
 8. [Telegram and Discord announcement](#telegram-and-discord-announcement)
+   - [YouTube sign-in and ads](#youtube-sign-in-and-ads)
 9. [Markers and the post-stream report](#markers-and-the-post-stream-report)
 10. [Android remote](#android-remote)
 11. [Updating and uninstalling](#updating-and-uninstalling)
@@ -35,17 +36,22 @@ There are two editions: **Lite** (streaming and control only) and **Full** (plus
 | | Lite | Full |
 |---|:---:|:---:|
 | Second stream to Twitch with its own bitrate and resolution | ✅ | ✅ |
+| One “Go live” button with the state of both platforms | ✅ | ✅ |
 | Starts and stops together with the YouTube stream | ✅ | ✅ |
+| Picks the encoder of your graphics card (NVIDIA, AMD, Intel) | ✅ | ✅ |
 | Twitch chat and stream manager inside OBS | ✅ | ✅ |
-| Status panel for both streams | ✅ | ✅ |
-| Android remote, also from other networks | ✅ | ✅ |
+| Status panel for both streams, Twitch viewers | ✅ | ✅ |
+| Android remote, also from other networks, reconnects by itself | ✅ | ✅ |
 | Warning about a muted or silent microphone | ✅ | ✅ |
+| Keys and tokens stored encrypted | ✅ | ✅ |
 | Update check and install | ✅ | ✅ |
 | English, Russian and Ukrainian interface | ✅ | ✅ |
 | Twitch title, category and tags from OBS | | ✅ |
 | Pre-start checklist | | ✅ |
 | Telegram and Discord announcement | | ✅ |
 | Markers, timecodes and a post-stream report | | ✅ |
+| YouTube sign-in: title, link, viewers ([setup](docs/youtube-ads.md)) | | ✅ |
+| YouTube ads from OBS and the phone | | ✅ |
 
 Your main OBS settings (for YouTube) are not changed.
 
@@ -99,48 +105,48 @@ It is a separate sign-in because of how the Twitch website works.
 
 ### 4. YouTube link (Full only)
 
-In the quick start window or "Settings" → "Announcement: what to write" → **"Your YouTube channel"**, enter your channel `@name`.
-The plugin builds `https://youtube.com/@name/live`, which always leads to the current stream,
-so there is nothing to change before each broadcast.
+There are two ways to let the plugin know about your YouTube stream:
+
+- **Sign in to YouTube (better).** Settings → YouTube sign-in → How to set up. Title, link and chat come straight
+  from YouTube, unlisted streams included; you see viewers and can run ads.
+  A one-time setup of about 10 minutes: [guide](docs/youtube-ads.md).
+- **Channel name only.** In the quick start window or in Settings → Announcement → **your YouTube channel** enter
+  `@name`. The plugin then sees **public** streams only and no viewers.
 
 ## A regular stream, step by step
 
 **YouTube is the main platform.** Set the title there once; Twitch and the announcement take it from YouTube.
 
-1. Set the title on YouTube (or in OBS when creating the broadcast). In Full you can also pick the Twitch
-   category on the **"Stream"** tab → **"Save to Twitch"**.
-2. For an announcement, tick "Send announcement on start" and choose the links (Full).
-3. Press **"Check and go live"** (Full) or the usual OBS "Start Streaming" button.
-4. Twitch starts together with YouTube (if "Start together with YouTube" is on).
-5. Keep an eye on the "Twitch: status" panel.
-6. Stop streaming in OBS; Twitch stops with it.
+1. Set the title on YouTube (or in OBS when creating the broadcast). In Full, on the **live tab**, you can also
+   pick a Twitch category → save to Twitch.
+2. For an announcement open **Before going live**, turn on sending it at start and tick the links (Full).
+3. Press the big **Go live** button at the top of the panel. In Full a pre-start check opens first.
+4. Twitch starts together with YouTube (if starting together is enabled).
+5. Under the button you see who is live: **● YouTube** and **● Twitch**, with viewer counts.
+6. **End stream** stops everything (after a confirmation).
 
-**How the YouTube title is read (Full):** from the OBS "YouTube Broadcast Setup" window. Press
-**"Create broadcast"** (or "Create broadcast and start streaming") and the plugin puts that title on Twitch at
-once and uses it in the announcement. Any privacy setting works. It needs your YouTube account connected in OBS.
-
-If you stream with a stream key, without that window, the plugin reads the title from your channel's `…/live`
-page after you go live: it needs your `@name` and a **public** stream. "Twitch title same as on YouTube" is on
-by default. The plugin never changes anything on YouTube.
+**Where the YouTube title comes from (Full):** the OBS YouTube broadcast window; if the broadcast was not created
+there, from YouTube itself (after sign-in) or from the channel `…/live` page (needs `@name` and a public stream).
+The “same title as on YouTube” checkbox is under **Before going live**.
 
 ### Twitch only or YouTube only
 
-- **Twitch only:** the "Twitch only" button at the top of the control panel. It is a **real broadcast**, and the
-  plugin asks to confirm. If YouTube is already live, the same button reads "Start Twitch" and adds the second stream.
-- **YouTube only:** untick "Start together with YouTube" and start streaming in OBS.
+- **Twitch only:** the “Twitch only” button under the main one. It is a **real stream**, the plugin asks first.
+  If YouTube is already live, it is called “Start Twitch” and adds the second stream.
+- **YouTube only:** turn off starting Twitch together with YouTube and press “Go live”.
 
 ## Panels and tabs
 
 ### "Twitch: control"
 
-The Twitch start/stop button, the stream state, the microphone warning and the update button
-(when a new version is out) are always visible at the top.
+Always on top: the **Go live / End stream** button, the state of YouTube and Twitch with viewers, a separate
+Twitch button, the microphone warning and an update button when a new version is out.
 
 | Tab | What is there |
 |---|---|
-| **Stream** (Full) | What you need before each stream: title, category, tags, announcement, pre-start check, markers |
+| **Live** (Full) | Ads, Before going live, Twitch title, category and tags, markers |
 | **Manager** | Twitch stream manager |
-| **Settings** | What you set up once |
+| **Settings** | One-time setup: Accounts, Stream, Remote, About |
 
 ### "Twitch: status"
 
@@ -164,24 +170,28 @@ It watches the "Mic/Aux" devices from the OBS audio settings.
 
 ## All settings
 
-| Section | Setting | Notes |
+| Group | Setting | Notes |
 |---|---|---|
-| Twitch | Sign in to Twitch | Fills in username and key |
+| Accounts | Sign in to Twitch | Fills in the username and key |
 | | Username and key (manual) | If you prefer not to sign in |
-| Quality and start | Resolution | 1920×1080, 1280×720 or same as OBS |
-| | Video bitrate | 1000–6000 Kbps, default 6000 |
+| | YouTube sign-in (Full) | Title, link, viewers, ads |
+| | Telegram, Discord (Full) | Where the announcement goes |
+| Stream | Announcement (Full) | YouTube channel, text, delay |
+| | Pre-start checklist (Full) | Your own items |
+| | Resolution | 1920×1080, 1280×720 or same as OBS |
+| | Video bitrate | 1000–6000 Kbps, 6000 by default |
 | | Start together with YouTube | On by default |
-| | Warn about a silent microphone | On by default |
-| Phone remote | Remote from other networks | Built-in Tailscale |
-| Advanced | Encoder (H.264) | NVENC by default |
-| | NVENC preset | p1 (faster) to p7 (better quality), default p5 |
+| | Watch the microphone | On by default |
+| | Encoder (H.264) | Picked for your graphics card: NVIDIA, AMD, Intel, otherwise x264 |
+| | NVENC preset | NVIDIA only: p1 (faster) to p7 (better), p5 by default |
 | | Audio bitrate | 96–160 Kbps |
 | | Server | `rtmp://live.twitch.tv/app` by default |
-| About and updates | Update automatically | On by default |
+| Remote | Remote from other networks | Built-in Tailscale |
+| About | Update automatically | On by default |
 
-Quality changes apply the next time Twitch starts. Twitch is encoded separately, so 720p for Twitch
-does not affect YouTube. FPS follows OBS; keyframes are every 2 seconds. If the connection drops,
-the plugin tries to reconnect up to 20 times.
+Quality changes apply the next time Twitch starts. Twitch is encoded separately, so 720p for Twitch does not
+affect YouTube. FPS comes from OBS, the keyframe interval is 2 seconds. If the connection drops, the plugin
+retries up to 20 times.
 
 Follow the [Twitch simulcasting guidelines](https://help.twitch.tv/s/article/simulcasting-guidelines).
 
@@ -222,6 +232,16 @@ If there is no data for a placeholder, or its link is unticked, **the whole line
 - On stream start the announcement is sent after a delay (60 seconds by default, 10 to 600).
 - Restarting the stream within 15 minutes does not send it again.
 
+## YouTube sign-in and ads
+
+Full only. A one-time setup: **Settings → YouTube sign-in → How to set up**, the guide is built into the plugin.
+It is also **[on GitHub](docs/youtube-ads.md)**.
+
+After signing in:
+- the stream title and link come straight from YouTube, and the phone chat opens for unlisted streams too;
+- YouTube viewers are shown in the status and on the phone;
+- a **Show ad** button (30–180 seconds) appears in OBS and in the remote. Ads require monetization.
+
 ## Markers and the post-stream report
 
 Full only.
@@ -239,12 +259,13 @@ is entered and the replay buffer is running, plus your own items ("Settings" →
 ## Android remote
 
 From the phone you can start and stop YouTube and Twitch, record, save a replay, switch scenes,
-control audio, watch statistics and add markers (Full). The phone vibrates if a stream drops
+control audio, watch statistics and viewers, add markers and run ads (Full). If the connection drops, the remote
+stays on screen and reconnects by itself. The phone vibrates if a stream drops
 or the microphone has a problem.
 
-**Chats in the app.** The Twitch username comes from the plugin. In Full, if your YouTube `@name` is set in the
-plugin, the YouTube chat opens by itself shortly after a **public** stream starts. For an unlisted or private stream,
-or in Lite, paste the link with the stream link button.
+**Chats in the app.** The Twitch username comes from the plugin. In Full the YouTube chat opens by itself shortly
+after the stream starts: for any visibility after signing in to YouTube, and only for **public** streams with just
+the `@name`. In Lite paste the link with the stream link button.
 
 ### Connecting
 
@@ -311,8 +332,12 @@ OBS must be open and the PC awake. The sign-in expires after a while; repeat it 
 
 ## Where secrets are stored
 
-`%APPDATA%\obs-studio\plugin_config\twitch-second\` holds the stream key, tokens, webhook and Tailscale
-node keys **in plain text**. Never share this folder or commit it.
+`%APPDATA%\obs-studio\plugin_config\twitch-second\` holds the plugin settings. The stream key, Twitch and YouTube
+tokens, Telegram token and Discord webhook are **encrypted by Windows**: only your account on this computer can read
+them. Values saved by older versions are encrypted on first start.
+
+Tailscale node keys are not encrypted. Never share this folder or commit it. After moving to another computer,
+sign in again.
 
 ## Building from source
 

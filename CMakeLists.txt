@@ -33,7 +33,7 @@ configure_file(src/version.h.in "${CMAKE_BINARY_DIR}/generated/version.h" @ONLY)
 
 add_library(twitch-second MODULE src/plugin.cpp src/update.cpp src/twitch.cpp src/lanip.cpp)
 target_include_directories(twitch-second PRIVATE "${CMAKE_BINARY_DIR}/generated" "${DEPS_DIR}/include")
-target_link_libraries(twitch-second PRIVATE "${DEPS_DIR}/lib/libcurl_imp.lib" shell32 iphlpapi)
+target_link_libraries(twitch-second PRIVATE "${DEPS_DIR}/lib/libcurl_imp.lib" shell32 iphlpapi crypt32)
 target_include_directories(twitch-second PRIVATE
   stub "${OBS_SRC}/libobs" "${OBS_SRC}/frontend/api" "${OBS_BROWSER_SRC}/panel" "${SIMDE_SRC}")
 target_link_libraries(twitch-second PRIVATE
@@ -43,6 +43,8 @@ target_compile_definitions(twitch-second PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 
 # Полная версия: чек-лист, анонс, метки, отчёт
 if(TSS_FULL)
-  target_sources(twitch-second PRIVATE src/full.cpp)
+  find_package(Qt6 REQUIRED COMPONENTS Network) # вход в Google: локальный адрес возврата
+  target_sources(twitch-second PRIVATE src/full.cpp src/ytads.cpp)
+  target_link_libraries(twitch-second PRIVATE Qt6::Network)
   target_compile_definitions(twitch-second PRIVATE TSS_FULL)
 endif()

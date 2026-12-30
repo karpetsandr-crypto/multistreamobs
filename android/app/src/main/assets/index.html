@@ -9,6 +9,7 @@ button{min-height:52px}button:active{filter:brightness(1.3)}button:disabled{opac
 input[type=text],input[type=password]{width:100%;margin-bottom:10px;background:var(--card);border:1px solid var(--line)}
 input[type=checkbox]{width:20px;height:20px;vertical-align:-4px;accent-color:var(--accent)}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#adLengths{grid-template-columns:repeat(5,1fr);gap:6px}#adLengths button{padding:8px 0}
 .wide{grid-column:1/-1}
 .on{background:var(--red)}.sel{background:var(--accent);font-weight:bold}
 h3{margin:22px 2px 10px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
@@ -28,6 +29,12 @@ img{width:100%;border-radius:12px;background:#000;min-height:40px;margin-bottom:
 .muted{color:var(--muted);font-size:14px;text-align:center}
 .steps{padding-left:22px}.steps li{margin-bottom:8px}
 [hidden]{display:none!important}
+.lost #control>:not(.keep),.lost #stats{opacity:.4;pointer-events:none}
+.cards{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}
+.card{background:var(--card);border-radius:12px;padding:14px;border-top:4px solid var(--line)}
+.card.live{border-color:#30b050}.card.warn{border-color:#e0a000}
+.card b{display:block;font-size:34px;line-height:1.1;margin:6px 0}
+.card small{color:var(--muted)}
 </style></head><body>
 <div id="state" data-t="off"></div>
 <div id="mic" hidden></div>
@@ -99,10 +106,16 @@ img{width:100%;border-radius:12px;background:#000;min-height:40px;margin-bottom:
     <button id="replay" data-t="replay"></button>
     <button id="mark" class="wide" data-t="mark" hidden></button>
   </div>
+  <div id="ads" hidden>
+    <h3 data-t="adTitle"></h3>
+    <div class="grid" id="adLengths"></div>
+    <div class="grid" style="margin-top:10px"><button class="wide" id="adShow"></button></div>
+    <p class="muted" id="adState"></p>
+  </div>
   <button class="fold" data-fold="preview" data-t="preview"></button><img id="preview" alt="">
   <h3 data-t="scenes"></h3><div class="grid" id="scenes"></div>
   <button class="fold" data-fold="audio" data-t="sound"></button><div id="audio"></div>
-  <h3></h3><div class="grid"><button class="wide" id="logout" data-t="logout"></button></div>
+  <div class="keep"><h3></h3><div class="grid"><button class="wide" id="logout" data-t="logout"></button></div></div>
 </div>
 
 <div id="about">
@@ -113,6 +126,10 @@ img{width:100%;border-radius:12px;background:#000;min-height:40px;margin-bottom:
 </div>
 
 <div id="stats" hidden>
+  <div class="cards">
+    <div class="card" id="ytCard"><span>YouTube</span><b></b><small></small></div>
+    <div class="card" id="twCard"><span>Twitch</span><b></b><small></small></div>
+  </div>
   <table><thead><tr><th></th><th>YouTube</th><th>Twitch</th></tr></thead><tbody id="rows"></tbody></table>
   <h3 data-t="computer"></h3><table id="system"></table>
   <p id="twitchStatus"></p>
@@ -122,9 +139,9 @@ img{width:100%;border-radius:12px;background:#000;min-height:40px;margin-bottom:
 const $ = id => document.getElementById(id);
 const native = window.Android;
 const WORDS = {
-  en: {preview: "Preview", back: "← Back", next: "Next →", computers: "Computers", addPc: "+ Add computer", pcName: "Computer name", defaultName: "Computer {0}", goHome: "🏠 From my network", goAway: "🌍 From another network", setup: "Set up again", removePc: "Delete", askRemove: "Delete “{0}”?", home1Title: "My network: prepare the PC", wifi: "Connect the phone to the same Wi-Fi as the PC", home2Title: "My network: connect", away1Title: "Other network, step 1: on the PC", pc1: "Open OBS and keep the WebSocket server enabled", pc2: "In the plugin: Settings → Phone remote → turn on “Remote from other networks”", pc3: "Press “Sign in to Tailscale” there and sign in", away2Title: "Step 2: on the phone", sameAccount: "Sign in to Tailscale with the same account as on the PC.", tsOk: "✓ Signed in", tsWait: "Starting Tailscale...", tsNeed: "Sign-in required", away3Title: "Step 3: connect", scanPassword: "Scan the QR code (password)", tsNameHint: "PC name in Tailscale. Change it only if the plugin shows another one:", cancel: "Cancel", virtualIp: "The QR code holds a virtual network address ({0}), for example Radmin VPN. The password is filled in; type the home IP of the PC (192.168.…): the plugin shows it under “Phone remote”.", noHost: "Enter the IP of the PC", noLinkHome: "Cannot reach OBS. Check: OBS is open, the PC is awake, the phone is on the same Wi-Fi, the IP is right, Windows Firewall allows OBS", noLinkAway: "Cannot reach OBS. Check: OBS is open, the PC is awake, “Remote from other networks” is on, both use the same Tailscale account, the PC name is right", step1: "In OBS: Tools → WebSocket Server Settings → enable the server", step2: "Press \"Show Connect Info\" and scan the QR code", scan: "Scan QR code", manual: "or enter it by hand", badQr: "This is not an OBS QR code", check: "Check for updates", checking: "Checking...", latest: "You have the latest version", install: "Update to {0}", updateFailed: "Could not check for updates", devBuild: "Local build: updates are off", micMuted: "⚠ The microphone is off", micSilent: "⚠ No sound from the microphone for 2 minutes", off: "Not connected", host: "Home IP, e.g. 192.168.0.10", port: "Port", password: "WebSocket password", connect: "Connect", tsLogin: "Sign in to Tailscale", startAll: "Start all", auto: "Start Twitch together with YouTube", record: "Record", replay: "Save replay", mark: "Add marker", scenes: "Scenes", sound: "Audio", logout: "Other computer", computer: "Computer", home: "home", away: "remote", connecting: "Connecting ({0})...", connected: "Connected ({0})", badPassword: "Wrong password", stopYt: "Stop YouTube", startYt: "Start YouTube", noPluginTw: "Twitch: no plugin", stopTw: "Stop Twitch", startTw: "Start Twitch", stopAll: "Stop all", stopRec: "Stop recording", offline: "offline", reconnecting: "reconnecting", congested: "congested", live: "live", noPlugin: "no plugin", status: "Status", time: "Time", kbps: "Kbps", dropped: "Dropped frames", sentMb: "Sent, MB", memory: "OBS memory, MB", renderLag: "Render lag", encodeSkip: "Skipped encoding", muted: "Muted", unmuted: "On", rejected: "OBS rejected the command", askStopBothAuto: "Stop YouTube and Twitch?", askStopYt: "Stop YouTube?", askStopTw: "Stop Twitch?", askStopBoth: "Stop both streams?", marked: "Marker added"},
-  ru: {preview: "Предпросмотр", back: "← Назад", next: "Далее →", computers: "Компьютеры", addPc: "+ Добавить компьютер", pcName: "Название компьютера", defaultName: "Компьютер {0}", goHome: "🏠 Из своей сети", goAway: "🌍 Из чужой сети", setup: "Настроить заново", removePc: "Удалить", askRemove: "Удалить «{0}»?", home1Title: "Своя сеть: готовим ПК", wifi: "Подключите телефон к той же Wi-Fi, что и компьютер", home2Title: "Своя сеть: подключение", away1Title: "Чужая сеть, шаг 1: на ПК", pc1: "Откройте OBS, сервер WebSocket должен быть включён", pc2: "В плагине: Настройки → Пульт на телефоне → включите «Пульт из другой сети»", pc3: "Нажмите там «Войти в Tailscale» и войдите", away2Title: "Шаг 2: на телефоне", sameAccount: "Войдите в Tailscale тем же аккаунтом, что и на ПК.", tsOk: "✓ Вход выполнен", tsWait: "Запускаю Tailscale...", tsNeed: "Нужен вход", away3Title: "Шаг 3: подключение", scanPassword: "Сканировать QR-код (пароль)", tsNameHint: "Имя ПК в Tailscale. Меняйте, только если плагин показывает другое:", cancel: "Отмена", virtualIp: "В QR-коде адрес виртуальной сети ({0}), например Radmin VPN. Пароль заполнен, а домашний IP компьютера (192.168.…) впишите сами: плагин показывает его в разделе «Пульт на телефоне».", noHost: "Впишите IP компьютера", noLinkHome: "Нет связи с OBS. Проверьте: OBS открыт, ПК не спит, телефон в той же Wi-Fi, IP верный, брандмауэр Windows разрешает OBS", noLinkAway: "Нет связи с OBS. Проверьте: OBS открыт, ПК не спит, включён «Пульт из другой сети», на ПК и телефоне один аккаунт Tailscale, имя ПК верное", step1: "В OBS: Сервис → Настройки сервера WebSocket → включите сервер", step2: "Нажмите «Показать сведения о подключении» и отсканируйте QR-код", scan: "Сканировать QR-код", manual: "или впишите вручную", badQr: "Это не QR-код из OBS", check: "Проверить обновления", checking: "Проверяю...", latest: "У вас последняя версия", install: "Обновить до {0}", updateFailed: "Не удалось проверить обновления", devBuild: "Локальная сборка: обновления отключены", micMuted: "⚠ Микрофон выключен", micSilent: "⚠ Микрофон молчит уже 2 минуты", off: "Не подключено", host: "Домашний IP, например 192.168.0.10", port: "Порт", password: "Пароль WebSocket", connect: "Подключиться", tsLogin: "Войти в Tailscale", startAll: "Запустить всё", auto: "Twitch вместе с YouTube", record: "Начать запись", replay: "Сохранить повтор", mark: "Поставить метку", scenes: "Сцены", sound: "Звук", logout: "Другой компьютер", computer: "Компьютер", home: "дома", away: "удалённо", connecting: "Подключаюсь ({0})...", connected: "Подключено ({0})", badPassword: "Неверный пароль", stopYt: "Стоп YouTube", startYt: "Старт YouTube", noPluginTw: "Twitch: нет плагина", stopTw: "Стоп Twitch", startTw: "Старт Twitch", stopAll: "Остановить всё", stopRec: "Стоп запись", offline: "не в эфире", reconnecting: "переподключение", congested: "сеть перегружена", live: "в эфире", noPlugin: "нет плагина", status: "Состояние", time: "Время", kbps: "Кбит/с", dropped: "Выпавшие кадры", sentMb: "Отправлено, МБ", memory: "Память OBS, МБ", renderLag: "Лаги рендера", encodeSkip: "Пропуски кодирования", muted: "Выключен", unmuted: "Включён", rejected: "OBS отклонил команду", askStopBothAuto: "Остановить YouTube и Twitch?", askStopYt: "Остановить YouTube?", askStopTw: "Остановить Twitch?", askStopBoth: "Остановить обе трансляции?", marked: "Метка поставлена"},
-  uk: {preview: "Перегляд", back: "← Назад", next: "Далі →", computers: "Комп’ютери", addPc: "+ Додати комп’ютер", pcName: "Назва комп’ютера", defaultName: "Комп’ютер {0}", goHome: "🏠 Зі своєї мережі", goAway: "🌍 З чужої мережі", setup: "Налаштувати знову", removePc: "Видалити", askRemove: "Видалити «{0}»?", home1Title: "Своя мережа: готуємо ПК", wifi: "Підключіть телефон до тієї ж Wi-Fi, що й комп’ютер", home2Title: "Своя мережа: підключення", away1Title: "Чужа мережа, крок 1: на ПК", pc1: "Відкрийте OBS, сервер WebSocket має бути увімкнений", pc2: "У плагіні: Налаштування → Пульт на телефоні → увімкніть «Пульт з іншої мережі»", pc3: "Натисніть там «Увійти в Tailscale» та увійдіть", away2Title: "Крок 2: на телефоні", sameAccount: "Увійдіть у Tailscale тим самим акаунтом, що й на ПК.", tsOk: "✓ Вхід виконано", tsWait: "Запускаю Tailscale...", tsNeed: "Потрібен вхід", away3Title: "Крок 3: підключення", scanPassword: "Сканувати QR-код (пароль)", tsNameHint: "Ім’я ПК у Tailscale. Змінюйте, лише якщо плагін показує інше:", cancel: "Скасувати", virtualIp: "У QR-коді адреса віртуальної мережі ({0}), наприклад Radmin VPN. Пароль заповнено, а домашню IP комп’ютера (192.168.…) впишіть самі: плагін показує її в розділі «Пульт на телефоні».", noHost: "Впишіть IP комп’ютера", noLinkHome: "Немає зв’язку з OBS. Перевірте: OBS відкрито, ПК не спить, телефон у тій самій Wi-Fi, IP правильна, брандмауер Windows дозволяє OBS", noLinkAway: "Немає зв’язку з OBS. Перевірте: OBS відкрито, ПК не спить, увімкнено «Пульт з іншої мережі», на ПК і телефоні один акаунт Tailscale, ім’я ПК правильне", step1: "В OBS: Сервіс → Налаштування сервера WebSocket → увімкніть сервер", step2: "Натисніть «Показати відомості про підключення» та відскануйте QR-код", scan: "Сканувати QR-код", manual: "або впишіть вручну", badQr: "Це не QR-код з OBS", check: "Перевірити оновлення", checking: "Перевіряю...", latest: "У вас остання версія", install: "Оновити до {0}", updateFailed: "Не вдалося перевірити оновлення", devBuild: "Локальна збірка: оновлення вимкнені", micMuted: "⚠ Мікрофон вимкнено", micSilent: "⚠ Мікрофон мовчить уже 2 хвилини", off: "Не підключено", host: "Домашня IP, наприклад 192.168.0.10", port: "Порт", password: "Пароль WebSocket", connect: "Підключитися", tsLogin: "Увійти в Tailscale", startAll: "Запустити все", auto: "Twitch разом з YouTube", record: "Почати запис", replay: "Зберегти повтор", mark: "Поставити мітку", scenes: "Сцени", sound: "Звук", logout: "Інший комп’ютер", computer: "Комп’ютер", home: "вдома", away: "віддалено", connecting: "Підключаюся ({0})...", connected: "Підключено ({0})", badPassword: "Неправильний пароль", stopYt: "Стоп YouTube", startYt: "Старт YouTube", noPluginTw: "Twitch: немає плагіна", stopTw: "Стоп Twitch", startTw: "Старт Twitch", stopAll: "Зупинити все", stopRec: "Стоп запис", offline: "не в етері", reconnecting: "перепідключення", congested: "мережа перевантажена", live: "в етері", noPlugin: "немає плагіна", status: "Стан", time: "Час", kbps: "Кбіт/с", dropped: "Пропущені кадри", sentMb: "Надіслано, МБ", memory: "Пам’ять OBS, МБ", renderLag: "Лаги рендера", encodeSkip: "Пропуски кодування", muted: "Вимкнено", unmuted: "Увімкнено", rejected: "OBS відхилив команду", askStopBothAuto: "Зупинити YouTube і Twitch?", askStopYt: "Зупинити YouTube?", askStopTw: "Зупинити Twitch?", askStopBoth: "Зупинити обидві трансляції?", marked: "Мітку поставлено"}
+  en: {lost: "Connection lost, reconnecting...", lostFrames: "dropped: {0}", adTitle: "YouTube ad", adShow: "Show ad · {0} s", adRunning: "Ad is running: {0} s", adAsk: "Show a {0} s ad to viewers?", preview: "Preview", back: "← Back", next: "Next →", computers: "Computers", addPc: "+ Add computer", pcName: "Computer name", defaultName: "Computer {0}", goHome: "🏠 From my network", goAway: "🌍 From another network", setup: "Set up again", removePc: "Delete", askRemove: "Delete “{0}”?", home1Title: "My network: prepare the PC", wifi: "Connect the phone to the same Wi-Fi as the PC", home2Title: "My network: connect", away1Title: "Other network, step 1: on the PC", pc1: "Open OBS and keep the WebSocket server enabled", pc2: "In the plugin: Settings → Phone remote → turn on “Remote from other networks”", pc3: "Press “Sign in to Tailscale” there and sign in", away2Title: "Step 2: on the phone", sameAccount: "Sign in to Tailscale with the same account as on the PC.", tsOk: "✓ Signed in", tsWait: "Starting Tailscale...", tsNeed: "Sign-in required", away3Title: "Step 3: connect", scanPassword: "Scan the QR code (password)", tsNameHint: "PC name in Tailscale. Change it only if the plugin shows another one:", cancel: "Cancel", virtualIp: "The QR code holds a virtual network address ({0}), for example Radmin VPN. The password is filled in; type the home IP of the PC (192.168.…): the plugin shows it under “Phone remote”.", noHost: "Enter the IP of the PC", noLinkHome: "Cannot reach OBS. Check: OBS is open, the PC is awake, the phone is on the same Wi-Fi, the IP is right, Windows Firewall allows OBS", noLinkAway: "Cannot reach OBS. Check: OBS is open, the PC is awake, “Remote from other networks” is on, both use the same Tailscale account, the PC name is right", step1: "In OBS: Tools → WebSocket Server Settings → enable the server", step2: "Press \"Show Connect Info\" and scan the QR code", scan: "Scan QR code", manual: "or enter it by hand", badQr: "This is not an OBS QR code", check: "Check for updates", checking: "Checking...", latest: "You have the latest version", install: "Update to {0}", updateFailed: "Could not check for updates", devBuild: "Local build: updates are off", micMuted: "⚠ The microphone is off", micSilent: "⚠ No sound from the microphone for 2 minutes", off: "Not connected", host: "Home IP, e.g. 192.168.0.10", port: "Port", password: "WebSocket password", connect: "Connect", tsLogin: "Sign in to Tailscale", startAll: "Start all", auto: "Start Twitch together with YouTube", record: "Record", replay: "Save replay", mark: "Add marker", scenes: "Scenes", sound: "Audio", logout: "Other computer", computer: "Computer", home: "home", away: "remote", connecting: "Connecting ({0})...", connected: "Connected ({0})", badPassword: "Wrong password", stopYt: "Stop YouTube", startYt: "Start YouTube", noPluginTw: "Twitch: no plugin", stopTw: "Stop Twitch", startTw: "Start Twitch", stopAll: "Stop all", stopRec: "Stop recording", offline: "offline", reconnecting: "reconnecting", congested: "congested", live: "live", noPlugin: "no plugin", status: "Status", time: "Time", kbps: "Kbps", dropped: "Dropped frames", sentMb: "Sent, MB", memory: "OBS memory, MB", renderLag: "Render lag", encodeSkip: "Skipped encoding", muted: "Muted", unmuted: "On", rejected: "OBS rejected the command", askStopBothAuto: "Stop YouTube and Twitch?", askStopYt: "Stop YouTube?", askStopTw: "Stop Twitch?", askStopBoth: "Stop both streams?", marked: "Marker added"},
+  ru: {lost: "Связь потеряна, переподключаюсь...", lostFrames: "выпало: {0}", adTitle: "Реклама YouTube", adShow: "Показать рекламу · {0} с", adRunning: "Идёт реклама: {0} с", adAsk: "Показать зрителям рекламу на {0} с?", preview: "Предпросмотр", back: "← Назад", next: "Далее →", computers: "Компьютеры", addPc: "+ Добавить компьютер", pcName: "Название компьютера", defaultName: "Компьютер {0}", goHome: "🏠 Из своей сети", goAway: "🌍 Из чужой сети", setup: "Настроить заново", removePc: "Удалить", askRemove: "Удалить «{0}»?", home1Title: "Своя сеть: готовим ПК", wifi: "Подключите телефон к той же Wi-Fi, что и компьютер", home2Title: "Своя сеть: подключение", away1Title: "Чужая сеть, шаг 1: на ПК", pc1: "Откройте OBS, сервер WebSocket должен быть включён", pc2: "В плагине: Настройки → Пульт на телефоне → включите «Пульт из другой сети»", pc3: "Нажмите там «Войти в Tailscale» и войдите", away2Title: "Шаг 2: на телефоне", sameAccount: "Войдите в Tailscale тем же аккаунтом, что и на ПК.", tsOk: "✓ Вход выполнен", tsWait: "Запускаю Tailscale...", tsNeed: "Нужен вход", away3Title: "Шаг 3: подключение", scanPassword: "Сканировать QR-код (пароль)", tsNameHint: "Имя ПК в Tailscale. Меняйте, только если плагин показывает другое:", cancel: "Отмена", virtualIp: "В QR-коде адрес виртуальной сети ({0}), например Radmin VPN. Пароль заполнен, а домашний IP компьютера (192.168.…) впишите сами: плагин показывает его в разделе «Пульт на телефоне».", noHost: "Впишите IP компьютера", noLinkHome: "Нет связи с OBS. Проверьте: OBS открыт, ПК не спит, телефон в той же Wi-Fi, IP верный, брандмауэр Windows разрешает OBS", noLinkAway: "Нет связи с OBS. Проверьте: OBS открыт, ПК не спит, включён «Пульт из другой сети», на ПК и телефоне один аккаунт Tailscale, имя ПК верное", step1: "В OBS: Сервис → Настройки сервера WebSocket → включите сервер", step2: "Нажмите «Показать сведения о подключении» и отсканируйте QR-код", scan: "Сканировать QR-код", manual: "или впишите вручную", badQr: "Это не QR-код из OBS", check: "Проверить обновления", checking: "Проверяю...", latest: "У вас последняя версия", install: "Обновить до {0}", updateFailed: "Не удалось проверить обновления", devBuild: "Локальная сборка: обновления отключены", micMuted: "⚠ Микрофон выключен", micSilent: "⚠ Микрофон молчит уже 2 минуты", off: "Не подключено", host: "Домашний IP, например 192.168.0.10", port: "Порт", password: "Пароль WebSocket", connect: "Подключиться", tsLogin: "Войти в Tailscale", startAll: "Запустить всё", auto: "Twitch вместе с YouTube", record: "Начать запись", replay: "Сохранить повтор", mark: "Поставить метку", scenes: "Сцены", sound: "Звук", logout: "Другой компьютер", computer: "Компьютер", home: "дома", away: "удалённо", connecting: "Подключаюсь ({0})...", connected: "Подключено ({0})", badPassword: "Неверный пароль", stopYt: "Стоп YouTube", startYt: "Старт YouTube", noPluginTw: "Twitch: нет плагина", stopTw: "Стоп Twitch", startTw: "Старт Twitch", stopAll: "Остановить всё", stopRec: "Стоп запись", offline: "не в эфире", reconnecting: "переподключение", congested: "сеть перегружена", live: "в эфире", noPlugin: "нет плагина", status: "Состояние", time: "Время", kbps: "Кбит/с", dropped: "Выпавшие кадры", sentMb: "Отправлено, МБ", memory: "Память OBS, МБ", renderLag: "Лаги рендера", encodeSkip: "Пропуски кодирования", muted: "Выключен", unmuted: "Включён", rejected: "OBS отклонил команду", askStopBothAuto: "Остановить YouTube и Twitch?", askStopYt: "Остановить YouTube?", askStopTw: "Остановить Twitch?", askStopBoth: "Остановить обе трансляции?", marked: "Метка поставлена"},
+  uk: {lost: "Зв’язок втрачено, перепідключаюся...", lostFrames: "пропущено: {0}", adTitle: "Реклама YouTube", adShow: "Показати рекламу · {0} с", adRunning: "Триває реклама: {0} с", adAsk: "Показати глядачам рекламу на {0} с?", preview: "Перегляд", back: "← Назад", next: "Далі →", computers: "Комп’ютери", addPc: "+ Додати комп’ютер", pcName: "Назва комп’ютера", defaultName: "Комп’ютер {0}", goHome: "🏠 Зі своєї мережі", goAway: "🌍 З чужої мережі", setup: "Налаштувати знову", removePc: "Видалити", askRemove: "Видалити «{0}»?", home1Title: "Своя мережа: готуємо ПК", wifi: "Підключіть телефон до тієї ж Wi-Fi, що й комп’ютер", home2Title: "Своя мережа: підключення", away1Title: "Чужа мережа, крок 1: на ПК", pc1: "Відкрийте OBS, сервер WebSocket має бути увімкнений", pc2: "У плагіні: Налаштування → Пульт на телефоні → увімкніть «Пульт з іншої мережі»", pc3: "Натисніть там «Увійти в Tailscale» та увійдіть", away2Title: "Крок 2: на телефоні", sameAccount: "Увійдіть у Tailscale тим самим акаунтом, що й на ПК.", tsOk: "✓ Вхід виконано", tsWait: "Запускаю Tailscale...", tsNeed: "Потрібен вхід", away3Title: "Крок 3: підключення", scanPassword: "Сканувати QR-код (пароль)", tsNameHint: "Ім’я ПК у Tailscale. Змінюйте, лише якщо плагін показує інше:", cancel: "Скасувати", virtualIp: "У QR-коді адреса віртуальної мережі ({0}), наприклад Radmin VPN. Пароль заповнено, а домашню IP комп’ютера (192.168.…) впишіть самі: плагін показує її в розділі «Пульт на телефоні».", noHost: "Впишіть IP комп’ютера", noLinkHome: "Немає зв’язку з OBS. Перевірте: OBS відкрито, ПК не спить, телефон у тій самій Wi-Fi, IP правильна, брандмауер Windows дозволяє OBS", noLinkAway: "Немає зв’язку з OBS. Перевірте: OBS відкрито, ПК не спить, увімкнено «Пульт з іншої мережі», на ПК і телефоні один акаунт Tailscale, ім’я ПК правильне", step1: "В OBS: Сервіс → Налаштування сервера WebSocket → увімкніть сервер", step2: "Натисніть «Показати відомості про підключення» та відскануйте QR-код", scan: "Сканувати QR-код", manual: "або впишіть вручну", badQr: "Це не QR-код з OBS", check: "Перевірити оновлення", checking: "Перевіряю...", latest: "У вас остання версія", install: "Оновити до {0}", updateFailed: "Не вдалося перевірити оновлення", devBuild: "Локальна збірка: оновлення вимкнені", micMuted: "⚠ Мікрофон вимкнено", micSilent: "⚠ Мікрофон мовчить уже 2 хвилини", off: "Не підключено", host: "Домашня IP, наприклад 192.168.0.10", port: "Порт", password: "Пароль WebSocket", connect: "Підключитися", tsLogin: "Увійти в Tailscale", startAll: "Запустити все", auto: "Twitch разом з YouTube", record: "Почати запис", replay: "Зберегти повтор", mark: "Поставити мітку", scenes: "Сцени", sound: "Звук", logout: "Інший комп’ютер", computer: "Комп’ютер", home: "вдома", away: "віддалено", connecting: "Підключаюся ({0})...", connected: "Підключено ({0})", badPassword: "Неправильний пароль", stopYt: "Стоп YouTube", startYt: "Старт YouTube", noPluginTw: "Twitch: немає плагіна", stopTw: "Стоп Twitch", startTw: "Старт Twitch", stopAll: "Зупинити все", stopRec: "Стоп запис", offline: "не в етері", reconnecting: "перепідключення", congested: "мережа перевантажена", live: "в етері", noPlugin: "немає плагіна", status: "Стан", time: "Час", kbps: "Кбіт/с", dropped: "Пропущені кадри", sentMb: "Надіслано, МБ", memory: "Пам’ять OBS, МБ", renderLag: "Лаги рендера", encodeSkip: "Пропуски кодування", muted: "Вимкнено", unmuted: "Увімкнено", rejected: "OBS відхилив команду", askStopBothAuto: "Зупинити YouTube і Twitch?", askStopYt: "Зупинити YouTube?", askStopTw: "Зупинити Twitch?", askStopBoth: "Зупинити обидві трансляції?", marked: "Мітку поставлено"}
 };
 // Язык берётся из настроек телефона, запасной — английский.
 const lang = native ? native.lang() : navigator.language.slice(0, 2);
@@ -134,7 +151,7 @@ document.documentElement.lang = WORDS[lang] ? lang : 'en';
 document.querySelectorAll('[data-t]').forEach(e => e.textContent = L(e.dataset.t));
 document.querySelectorAll('[data-p]').forEach(e => e.placeholder = L(e.dataset.p));
 let ws, tab = 'control', ready = false, timer, nextId = 0, tick = 0, busy = false;
-let micWas = '', main = {}, twitch = null, lastBytes = {}, wasLive = {}, stopping = {};
+let micWas = '', silent = 0, main = {}, twitch = null, lastBytes = {}, wasLive = {}, stopping = {};
 const waiting = new Map();
 
 function showTab(name) { tab = name; render(); }
@@ -230,10 +247,25 @@ function goAway() {
   show('away3'); connectAway();
 }
 
+// Связь оборвалась во время работы: пульт остаётся на экране и подключается сам.
+let again = null, retry = 0, retryTimer;
+function scheduleRetry() {
+  clearTimeout(retryTimer);
+  document.body.classList.add('lost');
+  $('state').textContent = L('lost');
+  retryTimer = setTimeout(() => again && again(), Math.min(1000 * ++retry, 5000));
+}
+// Телефон проснулся или вернулись в приложение — пробуем сразу, не дожидаясь паузы.
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || !again || !document.body.classList.contains('lost')) return;
+  retry = 0; again();
+});
+
 function attempt(host, port, where, wait, failure, mode) {
-  disconnect();
-  $('state').textContent = L('connecting', where);
-  $('cancel').hidden = false;
+  again = () => attempt(host, port, where, wait, failure, mode);
+  disconnect(document.body.classList.contains('lost'));
+  if (!ready) $('state').textContent = L('connecting', where);
+  $('cancel').hidden = ready;
   const password = pc.password;
   const address = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host; // IPv6
   let socket;
@@ -250,9 +282,18 @@ function attempt(host, port, where, wait, failure, mode) {
     } else if (op === 2) {
       clearTimeout(giveUp);
       pc[mode] = true; save(); $('cancel').hidden = true;
+      retry = 0; document.body.classList.remove('lost');
       ready = true; $('state').textContent = L('connected', where); render();
-      refresh(); timer = setInterval(refresh, 1000);
+      silent = 0; refresh();
+      // Связь может «зависнуть» без разрыва (смена Wi-Fi на мобильный): OBS молчит 8 секунд — переподключаемся.
+      // Считаем такты, а не время: пока открыт вопрос или приложение спит, таймер не идёт.
+      timer = setInterval(() => {
+        if (++silent < 8) return refresh();
+        socket.onclose({ code: 1006 });
+        socket.close();
+      }, 1000);
     } else if (op === 7) {
+      silent = 0;
       const done = waiting.get(d.requestId);
       waiting.delete(d.requestId);
       if (done) done(d.requestStatus.result ? (d.responseData || {}) : null, d.requestStatus.comment);
@@ -261,20 +302,31 @@ function attempt(host, port, where, wait, failure, mode) {
   socket.onclose = e => {
     clearTimeout(giveUp);
     if (socket !== ws) return;
-    const lost = ready;
+    // Неверный пароль повторять незачем.
+    if (ready && e.code !== 4009) {
+      const first = !document.body.classList.contains('lost');
+      disconnect(true);
+      if (first && native) native.vibrate();
+      scheduleRetry();
+      return;
+    }
     disconnect();
     $('state').textContent = L(e.code === 4009 ? 'badPassword' : failure);
-    if (lost && native) native.vibrate();
   };
 }
 
-function disconnect() {
+// keep: связь потеряна, но пульт остаётся открытым до переподключения.
+function disconnect(keep) {
   $('cancel').hidden = true;
+  clearTimeout(retryTimer);
   clearInterval(timer);
   if (ws) { const old = ws; ws = null; old.close(); }
   waiting.forEach(done => done(null)); waiting.clear();
-  $('mic').hidden = true; micWas = '';
-  ready = busy = false; twitch = null; main = {}; lastBytes = {}; wasLive = {}; stopping = {};
+  busy = false;
+  if (!keep) {
+    ready = false; retry = 0; document.body.classList.remove('lost');
+    $('mic').hidden = true; micWas = ''; twitch = null; main = {}; lastBytes = {}; wasLive = {}; stopping = {};
+  }
   render();
 }
 
@@ -313,7 +365,18 @@ function table(element, rows) {
   }));
 }
 
-function buttons(box, items) {
+// Крупно: зрители и состояние. Без числа зрителей — прочерк.
+function card(element, live, shaky, viewers, state, dropped) {
+  element.className = 'card' + (!live ? '' : shaky ? ' warn' : ' live');
+  element.querySelector('b').textContent = live && viewers >= 0 ? '👁 ' + viewers : '—';
+  element.querySelector('small').textContent = state + (live ? ' · ' + L('lostFrames', dropped) : '');
+}
+
+// same: набор не изменился — оставляем прежние кнопки, чтобы нажатие не пропало под пальцем.
+function buttons(box, items, same) {
+  const key = JSON.stringify(items.map(([text, cls]) => [text, cls]));
+  if (same && box.dataset.key === key) return;
+  box.dataset.key = key;
   box.replaceChildren(...items.map(([text, cls, action]) => {
     const b = document.createElement('button');
     b.textContent = text; b.className = cls; b.onclick = action;
@@ -324,11 +387,13 @@ function buttons(box, items) {
 async function refresh() {
   if (busy || !ready) return;
   busy = true;
+  const socket = ws;
   try {
     const [s, v, st, rec, rep, scenes] = await Promise.all([
       call('GetStreamStatus'), vendor('GetStatus'), call('GetStats'),
       call('GetRecordStatus'), call('GetReplayBufferStatus'), call('GetSceneList')]);
-    if (!ready) return;
+    // Связь оборвалась, пока ждали ответы: пустые ответы не значат, что эфир упал.
+    if (!ready || ws !== socket) return;
     main = s || {}; twitch = v;
     const live = !!main.outputActive, tw = !!v?.active;
     watchDrop('youtube', live); watchDrop('twitch', tw);
@@ -353,16 +418,22 @@ async function refresh() {
     $('replay').disabled = !rep?.outputActive;
     $('mark').hidden = !(v?.full && (!native || native.full()));
     $('mark').disabled = !live && !tw;
+    showAds(v, live);
 
     const yk = live ? rate('youtube', main.outputBytes) : 0;
     const tk = tw ? rate('twitch', v.bytes) : 0;
     const state = (on, re, c) => !on ? L('offline') : re ? L('reconnecting') : c > 0.3 ? L('congested') : L('live');
+    const ytViewers = v?.youtubeViewers ?? -1, twViewers = v?.twitchViewers ?? -1;
     table($('rows'), [
       [L('status'), state(live, main.outputReconnecting, main.outputCongestion), v ? state(tw, v.reconnecting, v.congestion) : L('noPlugin')],
       [L('time'), clock((main.outputDuration || 0) / 1000), clock(v?.seconds || 0)],
       [L('kbps'), yk, tk],
       [L('dropped'), percent(main.outputSkippedFrames, main.outputTotalFrames), percent(v?.dropped, v?.frames)],
       [L('sentMb'), ((main.outputBytes || 0) / 1048576).toFixed(1), ((v?.bytes || 0) / 1048576).toFixed(1)]]);
+    card($('ytCard'), live, main.outputReconnecting || main.outputCongestion > 0.3, ytViewers,
+      state(live, main.outputReconnecting, main.outputCongestion), main.outputSkippedFrames || 0);
+    card($('twCard'), tw, v?.reconnecting || v?.congestion > 0.3, twViewers,
+      v ? state(tw, v.reconnecting, v.congestion) : L('noPlugin'), v?.dropped || 0);
     if (st) table($('system'), [
       ['FPS', st.activeFps.toFixed(2)], ['CPU', st.cpuUsage.toFixed(1) + '%'],
       [L('memory'), st.memoryUsage.toFixed(0)],
@@ -373,7 +444,7 @@ async function refresh() {
     if (scenes) {
       const current = scenes.currentProgramSceneName;
       buttons($('scenes'), [...scenes.scenes].reverse().map(({ sceneName }) =>
-        [sceneName, sceneName === current ? 'sel' : '', () => call('SetCurrentProgramScene', { sceneName })]));
+        [sceneName, sceneName === current ? 'sel' : '', () => call('SetCurrentProgramScene', { sceneName })]), true);
       if (tab === 'control' && !$('preview').hidden && tick % 2 === 0) {
         const shot = await call('GetSourceScreenshot', { sourceName: current, imageFormat: 'jpg', imageWidth: 480 });
         if (shot) $('preview').src = shot.imageData;
@@ -386,11 +457,18 @@ async function refresh() {
 
 async function refreshAudio() {
   if (document.activeElement?.type === 'range') return;
+  const socket = ws;
   const list = await call('GetInputList');
   if (!list) return;
-  const rows = await Promise.all(list.inputs.map(async ({ inputName }) => {
+  const states = await Promise.all(list.inputs.map(async ({ inputName }) => {
     const [m, v] = await Promise.all([call('GetInputMute', { inputName }), call('GetInputVolume', { inputName })]);
-    if (!m || !v) return null; // источник без звука
+    return m && v ? { inputName, m, v } : null; // null — источник без звука
+  }));
+  if (ws !== socket) return;
+  const key = JSON.stringify(states);
+  if ($('audio').dataset.key === key && $('audio').children.length) return;
+  $('audio').dataset.key = key;
+  const rows = states.filter(Boolean).map(({ inputName, m, v }) => {
     const row = document.createElement('div'); row.className = 'audio';
     const label = row.appendChild(document.createElement('span')); label.textContent = inputName;
     const mute = row.appendChild(document.createElement('button'));
@@ -404,8 +482,8 @@ async function refreshAudio() {
     range.oninput = () => call('SetInputVolume', { inputName, inputVolumeMul: Math.min(1, range.value ** 3) });
     range.onchange = () => range.blur();
     return row;
-  }));
-  $('audio').replaceChildren(...rows.filter(Boolean));
+  });
+  $('audio').replaceChildren(...rows);
 }
 
 async function failed(request) {
@@ -436,6 +514,27 @@ function bothToggle() {
     if (twitch && !twitch.autoStart) failed(vendor('Start'));
   }
 }
+
+// ---------- Реклама YouTube (полная версия, после входа в плагине) ----------
+let adLength = Number(localStorage.adLength) || 60;
+function showAds(v, live) {
+  $('ads').hidden = !(v?.adReady && (!native || native.full()));
+  if ($('ads').hidden) return;
+  buttons($('adLengths'), [30, 60, 90, 120, 180].map(n => [String(n), n === adLength ? 'sel' : '', () => {
+    adLength = localStorage.adLength = n;
+    showAds(twitch, !!main.outputActive);
+  }]), true);
+  const left = v.adLeft || 0;
+  $('adShow').textContent = left > 0 ? L('adRunning', left) : L('adShow', adLength);
+  $('adShow').disabled = !live || left > 0;
+  $('adState').textContent = v.adStatus || '';
+}
+// Подтверждение защищает зрителей от случайного касания.
+$('adShow').onclick = async () => {
+  if (!confirm(L('adAsk', adLength))) return;
+  $('adShow').disabled = true;
+  await vendor('Ad', { seconds: adLength });
+};
 
 // ---------- Обновление: последний релиз на GitHub ----------
 const info = native && native.info ? JSON.parse(native.info()) : { version: '0.0.0', repo: '', apk: '' };

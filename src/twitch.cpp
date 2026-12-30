@@ -1,4 +1,5 @@
 #include "twitch.h"
+#include "secret.h"
 #include "i18n.h"
 #include "version.h"
 
@@ -16,6 +17,8 @@
 #include <QTimer>
 #include <QUrl>
 
+#include <atomic>
+#include <memory>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -26,8 +29,14 @@ namespace {
 QPointer<QObject> context;
 Hooks hooks;
 std::vector<std::function<void()>> listeners;
-std::vector<std::thread> threads; // сетевые запросы, ждём их при выходе
+// Сетевые запросы: законченные убираются при следующем, остальные ждём при выходе.
+struct Job {
+	std::thread thread;
+	std::shared_ptr<std::atomic<bool>> done;
+};
+std::vector<Job> threads;
 std::mutex authLock;
+std::atomic<bool> closing{false};
 
 // channel:read:stream_key — чтобы ключ не приходилось копировать с сайта.
 const char *Scopes = "channel:manage:broadcast channel:read:stream_key";
@@ -57,6 +66,12 @@ size_t collect(char *data, size_t size, size_t count, void *target)
 	return size * count;
 }
 
+// OBS закрывается: незаконченные запросы прерываются, чтобы окно не висело.
+int abortOnExit(void *, curl_off_t, curl_off_t, curl_off_t, curl_off_t)
+{
+	return closing ? 1 : 0;
+}
+
 } // namespace
 
 // post == nullptr означает GET.
@@ -81,6 +96,8 @@ Reply http(const QString &url, const QByteArray *post, const char *type, const Q
 	curl_easy_setopt(curl, CURLOPT_HTTPHEADER, list);
 	curl_easy_setopt(curl, CURLOPT_TIMEOUT, 10L);
 	curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+	curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+	curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, abortOnExit);
 	if (!post && !method) {
 		curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
 		curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 5L);
@@ -100,8 +117,8 @@ void saveTokens(const QString &access, const QString &refresh)
 {
 	os_mkdirs(configFile("").toUtf8().constData());
 	obs_data_t *d = obs_data_create();
-	obs_data_set_string(d, "access", access.toUtf8().constData());
-	obs_data_set_string(d, "refresh", refresh.toUtf8().constData());
+	obs_data_set_string(d, "access", sealSecret(access).toUtf8().constData());
+	obs_data_set_string(d, "refresh", sealSecret(refresh).toUtf8().constData());
 	obs_data_save_json_safe(d, configFile("twitch_auth.json").toUtf8().constData(), "tmp", "bak");
 	obs_data_release(d);
 }
@@ -127,9 +144,15 @@ Reply helix(const QString &clientId, QString path, const QByteArray *json, const
 {
 	std::lock_guard<std::mutex> lock(authLock); // refresh-токен одноразовый
 	obs_data_t *auth = obs_data_create_from_json_file_safe(configFile("twitch_auth.json").toUtf8().constData(), "bak");
-	QString access = field(auth, "access");
-	const QString refresh = field(auth, "refresh");
+	const bool plain = !field(auth, "access").isEmpty() && !isSealed(field(auth, "access"));
+	QString access = openSecret(field(auth, "access"));
+	const QString refresh = openSecret(field(auth, "refresh"));
 	obs_data_release(auth);
+	// Вход из прошлой версии перезаписывается зашифрованным (дважды — чтобы и копия .bak).
+	if (plain) {
+		saveTokens(access, refresh);
+		saveTokens(access, refresh);
+	}
 	if (access.isEmpty() || clientId.isEmpty())
 		return {};
 
@@ -190,7 +213,20 @@ bool signedIn()
 
 void async(std::function<void()> job)
 {
-	threads.emplace_back(job);
+	for (size_t i = 0; i < threads.size();) {
+		if (!*threads[i].done) {
+			i++;
+			continue;
+		}
+		threads[i].thread.join();
+		threads.erase(threads.begin() + i);
+	}
+	auto done = std::make_shared<std::atomic<bool>>(false);
+	threads.push_back({std::thread([job, done] {
+				   job();
+				   *done = true;
+			   }),
+			   done});
 }
 
 void post(std::function<void()> action)
@@ -201,9 +237,9 @@ void post(std::function<void()> action)
 
 void shutdown()
 {
-	for (std::thread &t : threads)
-		if (t.joinable())
-			t.join();
+	closing = true;
+	for (Job &job : threads)
+		job.thread.join();
 	threads.clear();
 	listeners.clear();
 	curl_global_cleanup();
