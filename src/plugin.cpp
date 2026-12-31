@@ -16,6 +16,7 @@
 #include "full.h"
 #endif
 
+#include <atomic>
 #include <mutex>
 #include <string>
 
@@ -61,15 +62,21 @@ struct Stream {
 	obs_encoder_t *audio = nullptr;
 	obs_service_t *service = nullptr;
 
+	// Конец эфира или неудачное подключение. Приходит сигналом из потока вывода.
+	std::atomic<bool> ended{true};
+
 	bool active() const { return output && obs_output_active(output); }
+	// Пока идёт подключение, OBS ещё не считает вывод активным.
+	bool busy() const { return output && (obs_output_active(output) || !ended); }
 
 	void release()
 	{
 		if (output) {
-			if (obs_output_active(output))
+			if (busy())
 				obs_output_force_stop(output);
 			obs_output_release(output);
 		}
+		ended = true;
 		obs_encoder_release(video);
 		obs_encoder_release(audio);
 		obs_service_release(service);
@@ -264,7 +271,7 @@ void startStream()
 {
 	if (!settingsPage)
 		return;
-	if (stream.active()) {
+	if (stream.busy()) {
 		setStatus(T("Status.AlreadyRunning"));
 		return;
 	}
@@ -323,10 +330,15 @@ void startStream()
 	obs_output_set_service(stream.output, stream.service);
 	obs_output_set_reconnect_settings(stream.output, 20, 5);
 
+	signal_handler_connect(
+		obs_output_get_signal_handler(stream.output), "stop",
+		[](void *, calldata_t *) { stream.ended = true; }, nullptr);
+	stream.ended = false;
 	if (obs_output_start(stream.output)) {
 		wanted = true;
 		setStatus(T("Status.Connecting"));
 	} else {
+		stream.ended = true;
 		const char *error = obs_output_get_last_error(stream.output);
 		setStatus(T("Status.StartFailed").arg(error ? QString::fromUtf8(error) : T("Status.SeeLog")));
 	}
@@ -335,10 +347,14 @@ void startStream()
 void stopStream()
 {
 	wanted = false;
-	if (stream.active()) {
+	if (!stream.busy())
+		return;
+	// Обычная остановка во время подключения ничего не делает — там нужна принудительная.
+	if (stream.active())
 		obs_output_stop(stream.output);
-		setStatus(T("Status.TwitchStopped"));
-	}
+	else
+		obs_output_force_stop(stream.output);
+	setStatus(T("Status.TwitchStopped"));
 }
 
 void updateStatus()
@@ -353,6 +369,8 @@ void updateStatus()
 		ui.status->setText(T("Status.Live"));
 		return;
 	}
+	if (!stream.ended)
+		return; // ещё подключаемся, надпись уже стоит
 	const char *error = obs_output_get_last_error(stream.output);
 	wanted = false;
 	setStatus(T("Status.Dropped")
@@ -552,13 +570,14 @@ void updateStats()
 	obs_output_release(main);
 	twitchMeter.update(stream.output);
 
-	const bool onAir = live || obs_frontend_streaming_active();
+	const bool running = stream.busy();
+	const bool onAir = running || obs_frontend_streaming_active();
 	setButton(ui.go, T(onAir ? "Button.StopAll" : "Button.Go"), onAir);
 	setButton(ui.toggle,
-		  T(live                              ? "Button.Stop"
+		  T(running                           ? "Button.Stop"
 		    : obs_frontend_streaming_active() ? "Button.Add"
 						      : "Button.Start"),
-		  live);
+		  running);
 
 	video_t *video = obs_get_video();
 	systemLabel->setText(T("Stats.System")
@@ -1136,7 +1155,7 @@ void obs_module_post_load(void)
 	ui.go->setObjectName("primary");
 	ui.go->setMinimumHeight(46);
 	QObject::connect(ui.go, &QPushButton::clicked, panel, [] {
-		if (obs_frontend_streaming_active() || stream.active()) {
+		if (obs_frontend_streaming_active() || stream.busy()) {
 			if (QMessageBox::question(ui.go, T("Button.StopAll"), T("Confirm.StopAll")) != QMessageBox::Yes)
 				return;
 			obs_frontend_streaming_stop();
@@ -1161,7 +1180,7 @@ void obs_module_post_load(void)
 	ui.toggle = new QPushButton(T("Button.Start"), panel);
 	ui.toggle->setObjectName("secondary");
 	QObject::connect(ui.toggle, &QPushButton::clicked, panel, [] {
-		if (stream.active()) {
+		if (stream.busy()) {
 			stopStream();
 		} else {
 			saveSettings();
