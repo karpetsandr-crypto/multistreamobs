@@ -57,7 +57,7 @@ public class MainActivity extends Activity {
 
         LinearLayout root = column();
         root.setFitsSystemWindows(true);
-        root.setBackgroundColor(0xFF131316);
+        root.setBackgroundColor(0xFF07060F);
         FrameLayout pages = new FrameLayout(this);
         root.addView(pages, new LinearLayout.LayoutParams(-1, 0, 1));
 
@@ -106,7 +106,7 @@ public class MainActivity extends Activity {
 
         // Навигация внизу, под большим пальцем.
         tabs = row(root);
-        tabs.setBackgroundColor(0xFF1F1F25);
+        tabs.setBackgroundColor(0xFF100D22);
         tab(R.drawable.tab_control, text(R.string.tab_control), v -> showPanel("control"));
         tab(R.drawable.tab_stats, text(R.string.tab_stats), v -> showPanel("stats"));
         tab(R.drawable.tab_chat, "Twitch", v -> {
@@ -130,9 +130,9 @@ public class MainActivity extends Activity {
     private void select(int index) {
         for (int i = 0; i < tabs.getChildCount(); i++) {
             Button b = (Button) tabs.getChildAt(i);
-            b.setTextColor(i == index ? 0xFFB190F5 : 0xFF9A9AA5);
+            b.setTextColor(i == index ? 0xFFE457FF : 0xFF9C96C4);
             Drawable icon = b.getCompoundDrawables()[1];
-            if (icon != null) icon.mutate().setTint(i == index ? 0xFFB190F5 : 0xFF9A9AA5);
+            if (icon != null) icon.mutate().setTint(i == index ? 0xFFE457FF : 0xFF9C96C4);
             b.setTypeface(null, i == index ? Typeface.BOLD : Typeface.NORMAL);
         }
     }
@@ -239,6 +239,10 @@ public class MainActivity extends Activity {
         Button b = button(tabs, text, action);
         b.setCompoundDrawablesWithIntrinsicBounds(0, icon, 0, 0);
         b.setTextSize(12);
+        // Без внутренних полей: иначе длинная подпись («Статистика») обрезается.
+        b.setPadding(0, b.getPaddingTop(), 0, b.getPaddingBottom());
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
     }
 
     private boolean restarting;

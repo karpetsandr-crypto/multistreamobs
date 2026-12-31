@@ -398,7 +398,7 @@ struct Meter {
 			clock.invalidate();
 			sample.invalidate();
 			state->setText(T("Meter.Offline"));
-			state->setStyleSheet("color: gray");
+			state->setStyleSheet("color: #9c96c4");
 			time->setText("00:00:00");
 			bitrate->setText(T("Fmt.Kbps").arg(0));
 			// Счётчики прошлого эфира остаются на экране, чтобы их можно было посмотреть.
@@ -520,7 +520,10 @@ void updateChip(QLabel *chip, const char *name, bool live, bool reconnecting, in
 	if (live && viewers >= 0)
 		text += QString("  👁 %1").arg(viewers);
 	chip->setText(text);
-	chip->setStyleSheet(!live ? "color: gray" : reconnecting ? "color: #e0a000" : "color: #30b050");
+	const char *color = !live ? "#9c96c4" : reconnecting ? "#ffb020" : "#2ee88f";
+	chip->setStyleSheet(QString("color: %1; background: #110e24; border: 1px solid %2;"
+				    " border-radius: 11px; padding: 3px 12px;")
+				    .arg(color, live ? color : "#2e2860"));
 }
 
 void setButton(QPushButton *button, const QString &text, bool live)
@@ -992,7 +995,7 @@ void showWizard()
 	wizard = dialog;
 	dialog->setAttribute(Qt::WA_DeleteOnClose);
 	dialog->setWindowTitle(T("Wizard.Title"));
-	dialog->setStyleSheet(uiStyle());
+	uiRoot(dialog);
 	dialog->setMinimumWidth(420);
 	auto *layout = new QVBoxLayout(dialog);
 
@@ -1122,10 +1125,12 @@ void obs_module_post_load(void)
 	cpu = os_cpu_usage_info_start();
 	auto *panel = new QWidget();
 	mainPanel = panel;
-	panel->setStyleSheet(uiStyle());
+	uiRoot(panel);
 	panel->setMinimumWidth(280);
 	auto *layout = new QVBoxLayout(panel);
 	layout->setContentsMargins(8, 8, 8, 8);
+
+	layout->addWidget(uiHeader(panel));
 
 	ui.go = new QPushButton(T("Button.Go"), panel);
 	ui.go->setObjectName("primary");
@@ -1150,6 +1155,8 @@ void obs_module_post_load(void)
 	chips->addWidget(ui.youtubeChip = new QLabel("● YouTube", panel), 0, Qt::AlignHCenter);
 	chips->addWidget(ui.twitchChip = new QLabel("● Twitch", panel), 0, Qt::AlignHCenter);
 	layout->addLayout(chips);
+	updateChip(ui.youtubeChip, "YouTube", false, false, -1);
+	updateChip(ui.twitchChip, "Twitch", false, false, -1);
 
 	ui.toggle = new QPushButton(T("Button.Start"), panel);
 	ui.toggle->setObjectName("secondary");
@@ -1187,7 +1194,7 @@ void obs_module_post_load(void)
 
 	obs_frontend_add_dock_by_id("twitch_second_main", obs_module_text("Dock.Main"), panel);
 	statsDock = uiScroll(statsPage);
-	statsDock->setStyleSheet(uiStyle());
+	uiRoot(statsDock);
 	statsDock->setMinimumSize(220, 200);
 	obs_frontend_add_dock_by_id("twitch_second_stats", obs_module_text("Dock.Stats"), statsDock);
 	obs_frontend_add_dock_by_id("twitch_second_chat", obs_module_text("Dock.Chat"), chatHost);

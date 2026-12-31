@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Поля вокруг рисунка: лаунчер обрезает значок по своей форме. -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/brand_bg" />
+    <foreground>
+        <inset android:drawable="@drawable/icon_art" android:inset="14%" />
+    </foreground>
+</adaptive-icon>

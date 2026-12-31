@@ -696,7 +696,7 @@ void showAdGuide()
 	adGuide = dialog;
 	dialog->setAttribute(Qt::WA_DeleteOnClose);
 	dialog->setWindowTitle(T("Ads.Guide"));
-	dialog->setStyleSheet(uiStyle());
+	uiRoot(dialog);
 	dialog->resize(500, 640);
 
 	auto *body = new QWidget(dialog);
