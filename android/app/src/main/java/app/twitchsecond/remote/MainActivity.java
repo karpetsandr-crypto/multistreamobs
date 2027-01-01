@@ -119,6 +119,10 @@ public class MainActivity extends Activity {
         });
 
         setContentView(root);
+        // Уведомление показывает, что связь с OBS держится в фоне.
+        if (Build.VERSION.SDK_INT >= 33) {
+            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 1);
+        }
         show(panel);
         select(0);
     }
@@ -312,6 +316,23 @@ public class MainActivity extends Activity {
         CookieManager.getInstance().flush();
     }
 
+    private void keepAlive(boolean on) {
+        Intent service = new Intent(this, KeepService.class);
+        try {
+            if (!on) stopService(service);
+            else if (Build.VERSION.SDK_INT >= 26) startForegroundService(service);
+            else startService(service);
+        } catch (RuntimeException ignored) {
+            // Из фона запускать службу нельзя; тогда она уже работает или не нужна.
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (isFinishing()) keepAlive(false);
+        super.onDestroy();
+    }
+
     /** Функции, доступные только локальной странице пульта. */
     private class Bridge {
         @JavascriptInterface
@@ -391,6 +412,11 @@ public class MainActivity extends Activity {
             } else {
                 v.vibrate(900);
             }
+        }
+
+        @JavascriptInterface
+        public void keep(boolean on) {
+            runOnUiThread(() -> keepAlive(on));
         }
 
         @JavascriptInterface

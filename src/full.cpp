@@ -50,6 +50,8 @@ using twitch::Reply;
 
 namespace {
 
+constexpr int AdSeconds = 60; // длительность рекламной паузы
+
 FullHooks hooks;
 QPointer<QWidget> page;
 obs_hotkey_id markKey = OBS_INVALID_HOTKEY_ID;
@@ -63,8 +65,6 @@ struct Ui {
 	QComboBox *title, *category;
 	QLineEdit *tags;
 	QPushButton *saveInfo;
-	QWidget *adRow;
-	QComboBox *adLength;
 	QPushButton *adButton, *adLogin, *adLogout;
 	QLabel *adStatus, *adDayStatus;
 } ui;
@@ -671,11 +671,8 @@ void updateAds()
 	if (!page)
 		return;
 	const bool ready = ytads::signedIn();
-	const int left = ytads::secondsLeft();
-	ui.adRow->setVisible(ready);
+	ui.adButton->setVisible(ready);
 	ui.adDayStatus->setVisible(ready);
-	ui.adButton->setEnabled(left == 0);
-	ui.adButton->setText(left > 0 ? T("Ads.Running").arg(left) : T("Ads.Show"));
 	ui.adDayStatus->setText(ytads::statusText());
 	ui.adStatus->setText(ytads::statusText().isEmpty() && ready ? T("Ads.SignedIn") : ytads::statusText());
 	ui.adLogout->setVisible(ready);
@@ -774,7 +771,6 @@ void save()
 	set("manual", ui.manual->toPlainText());
 	set("titles", QString::fromUtf8(history(ui.title)));
 	set("categories", QString::fromUtf8(history(ui.category)));
-	obs_data_set_int(d, "adLength", ui.adLength->currentData().toInt());
 	obs_data_set_bool(d, "announce", ui.announce->isChecked());
 	obs_data_set_bool(d, "linkYoutube", ui.linkYoutube->isChecked());
 	obs_data_set_bool(d, "linkTwitch", ui.linkTwitch->isChecked());
@@ -796,7 +792,6 @@ void load()
 				    obs_module_text("Template.Message"));
 	obs_data_set_default_string(d, "manual", obs_module_text("Template.Checklist"));
 	obs_data_set_default_int(d, "delay", 60);
-	obs_data_set_default_int(d, "adLength", 60);
 	obs_data_set_default_bool(d, "linkYoutube", true);
 	obs_data_set_default_bool(d, "linkTwitch", true);
 	obs_data_set_default_bool(d, "syncTitle", true);
@@ -808,7 +803,6 @@ void load()
 	ui.manual->setPlainText(field(d, "manual"));
 	restore(ui.title, field(d, "titles"));
 	restore(ui.category, field(d, "categories"));
-	ui.adLength->setCurrentIndex(ui.adLength->findData((int)obs_data_get_int(d, "adLength")));
 	ui.announce->setChecked(obs_data_get_bool(d, "announce"));
 	ui.linkYoutube->setChecked(obs_data_get_bool(d, "linkYoutube"));
 	ui.syncTitle->setChecked(obs_data_get_bool(d, "syncTitle"));
@@ -911,15 +905,9 @@ QWidget *build()
 	links->addWidget(ui.linkTwitch);
 	beforeLayout->addLayout(links);
 	// Видна только после входа в YouTube (раздел в настройках).
-	ui.adRow = new QWidget(widget);
-	auto *ad = new QHBoxLayout(ui.adRow);
-	ad->setContentsMargins(0, 0, 0, 0);
-	ui.adLength = new QComboBox(widget);
-	for (int seconds : {30, 60, 90, 120, 180})
-		ui.adLength->addItem(QString::number(seconds) + T("Suffix.Sec"), seconds);
-	ad->addWidget(ui.adLength);
-	ui.adButton = button(ad, T("Ads.Show"), [] { ytads::insert(ui.adLength->currentData().toInt()); });
-	layout->addWidget(ui.adRow);
+	ui.adButton = new QPushButton(T("Ads.Show"), widget);
+	QObject::connect(ui.adButton, &QPushButton::clicked, widget, [] { ytads::insert(AdSeconds); });
+	layout->addWidget(ui.adButton);
 	ui.adDayStatus = new QLabel(widget);
 	ui.adDayStatus->setWordWrap(true);
 	layout->addWidget(ui.adDayStatus);
@@ -1006,7 +994,6 @@ void autosave()
 	for (QPlainTextEdit *edit : {ui.message, ui.manual})
 		QObject::connect(edit, &QPlainTextEdit::textChanged, page, [] { save(); });
 	QObject::connect(ui.delay, &QSpinBox::valueChanged, page, [] { save(); });
-	QObject::connect(ui.adLength, &QComboBox::activated, page, [] { save(); });
 }
 
 // Ссылка на идущий эфир YouTube для пульта: по ней в приложении открывается чат.
@@ -1068,17 +1055,17 @@ void watchLive(bool streaming)
 
 } // namespace
 
-void fullAd(int seconds)
+void fullAd()
 {
 	if (page)
-		ytads::insert(seconds);
+		ytads::insert(AdSeconds);
 }
 
 FullAdState fullAdState()
 {
 	if (!page)
 		return {};
-	return {ytads::signedIn(), ytads::secondsLeft(), ytads::statusText()};
+	return {ytads::signedIn(), ytads::statusText()};
 }
 
 void fullStart()

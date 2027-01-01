@@ -14,4 +14,6 @@
     <string name="cancel">Отмена</string>
     <string name="scan_prompt">Наведите камеру на QR-код в OBS</string>
     <string name="video_auto">Эфир: авто ✓</string>
+    <string name="keep_channel">Связь с OBS</string>
+    <string name="keep_title">Пульт подключён к OBS</string>
 </resources>

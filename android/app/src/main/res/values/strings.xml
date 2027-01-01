@@ -14,4 +14,6 @@
     <string name="cancel">Cancel</string>
     <string name="scan_prompt">Point the camera at the QR code in OBS</string>
     <string name="video_auto">Stream: auto ✓</string>
+    <string name="keep_channel">Connection with OBS</string>
+    <string name="keep_title">Connected to OBS</string>
 </resources>

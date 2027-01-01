@@ -164,7 +164,15 @@ Your channel chat. The username comes from the settings.
 
 While live, OBS and the phone warn you if:
 - the microphone has been muted for more than 10 seconds;
-- the microphone is on but has been silent for 2 minutes (an unplugged cable, for example).
+- optional: the microphone has been silent for 5 minutes (an unplugged cable, for example). Off by default.
+
+### Picture warning
+While you are live, the plugin and the phone warn you if the screen has been black for more than 10 seconds,
+or a scene with a game, window or display capture has not changed for a minute. It can be turned off in settings.
+
+### Remote in the background
+While connected, the remote stays online even when minimised; a notification shows this. If your phone still
+stops the app, remove its battery restrictions.
 
 It watches the "Mic/Aux" devices from the OBS audio settings.
 
@@ -240,7 +248,7 @@ It is also **[on GitHub](docs/youtube-ads.md)**.
 After signing in:
 - the stream title and link come straight from YouTube, and the phone chat opens for unlisted streams too;
 - YouTube viewers are shown in the status and on the phone;
-- a **Show ad** button (30–180 seconds) appears in OBS and in the remote. Ads require monetization.
+- a **Show ad** button (a 60-second break) appears in OBS and in the remote. Ads require monetization.
 
 ## Markers and the post-stream report
 
@@ -261,7 +269,7 @@ is entered and the replay buffer is running, plus your own items ("Settings" →
 From the phone you can start and stop YouTube and Twitch, record, save a replay, switch scenes,
 control audio, watch statistics and viewers, add markers and run ads (Full). If the connection drops, the remote
 stays on screen and reconnects by itself. The phone vibrates if a stream drops
-or the microphone has a problem.
+or the microphone or picture has a problem.
 
 **Chats in the app.** The Twitch username comes from the plugin. In Full the YouTube chat opens by itself shortly
 after the stream starts: for any visibility after signing in to YouTube, and only for **public** streams with just

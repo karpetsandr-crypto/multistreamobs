@@ -8,6 +8,7 @@
 #include "ui.h"
 #include "i18n.h"
 #include "mic.h"
+#include "picture.h"
 #include "update.h"
 #include "twitch.h"
 #include "lanip.h"
@@ -92,8 +93,8 @@ struct Ui {
 	QLineEdit *nick, *key, *server, *clientId;
 	QComboBox *encoder, *size, *preset;
 	QSpinBox *vbitrate, *abitrate;
-	QCheckBox *autoStart, *remote, *micGuard, *autoUpdate;
-	QLabel *status, *remoteStatus, *micWarning, *twitchState;
+	QCheckBox *autoStart, *remote, *micGuard, *micSilence, *pictureGuard, *autoUpdate;
+	QLabel *status, *remoteStatus, *micWarning, *pictureWarning, *twitchState;
 	QPushButton *remoteLogin, *toggle, *update, *go;
 	QLabel *youtubeChip, *twitchChip;
 } ui;
@@ -202,6 +203,8 @@ void saveSettings()
 	obs_data_set_bool(d, "auto", ui.autoStart->isChecked());
 	obs_data_set_bool(d, "remote", ui.remote->isChecked());
 	obs_data_set_bool(d, "micGuard", ui.micGuard->isChecked());
+	obs_data_set_bool(d, "micSilence", ui.micSilence->isChecked());
+	obs_data_set_bool(d, "pictureGuard", ui.pictureGuard->isChecked());
 	obs_data_set_bool(d, "autoUpdate", ui.autoUpdate->isChecked());
 	if (!obs_data_save_json_safe(d, file, "tmp", "bak"))
 		setStatus(T("Error.Save"));
@@ -225,6 +228,7 @@ void loadSettings()
 	obs_data_set_default_int(d, "abitrate", 160);
 	obs_data_set_default_bool(d, "auto", true);
 	obs_data_set_default_bool(d, "micGuard", true);
+	obs_data_set_default_bool(d, "pictureGuard", true);
 	obs_data_set_default_bool(d, "autoUpdate", true);
 
 	// Кто уже пользовался плагином, тому окно первого запуска не нужно.
@@ -258,6 +262,8 @@ void loadSettings()
 	ui.autoStart->setChecked(obs_data_get_bool(d, "auto"));
 	ui.remote->setChecked(obs_data_get_bool(d, "remote"));
 	ui.micGuard->setChecked(obs_data_get_bool(d, "micGuard"));
+	ui.micSilence->setChecked(obs_data_get_bool(d, "micSilence"));
+	ui.pictureGuard->setChecked(obs_data_get_bool(d, "pictureGuard"));
 	ui.autoUpdate->setChecked(obs_data_get_bool(d, "autoUpdate"));
 	obs_data_release(d);
 	// Ключ из прошлой версии перезаписывается зашифрованным (дважды — и копия .bak).
@@ -597,7 +603,7 @@ void updateMic()
 	if (!settingsPage)
 		return;
 	const bool live = stream.active() || obs_frontend_streaming_active();
-	const MicGuard::State state = mic.check(live && ui.micGuard->isChecked());
+	const MicGuard::State state = mic.check(live && ui.micGuard->isChecked(), ui.micSilence->isChecked());
 	const char *next = state == MicGuard::Muted ? "muted" : state == MicGuard::Silent ? "silent" : "";
 	if (micState == next)
 		return;
@@ -609,6 +615,28 @@ void updateMic()
 	ui.micWarning->setVisible(state != MicGuard::Ok);
 }
 
+// ---------- Сторож картинки ----------
+
+PictureGuard picture;
+std::string pictureState; // "", "black" или "frozen" — для телефона
+
+void updatePicture()
+{
+	if (!settingsPage)
+		return;
+	const bool live = stream.active() || obs_frontend_streaming_active();
+	const PictureGuard::State state = picture.check(live && ui.pictureGuard->isChecked());
+	const char *next = state == PictureGuard::Black ? "black" : state == PictureGuard::Frozen ? "frozen" : "";
+	if (pictureState == next)
+		return;
+	pictureState = next;
+	if (state != PictureGuard::Ok) {
+		ui.pictureWarning->setText(T(state == PictureGuard::Black ? "Picture.Black" : "Picture.Frozen"));
+		blog(LOG_INFO, "[twitch-second] picture warning: %s", next);
+	}
+	ui.pictureWarning->setVisible(state != PictureGuard::Ok);
+}
+
 // ---------- Связь с телефоном (через WebSocket-сервер OBS) ----------
 
 // Запросы приходят не из потока интерфейса, поэтому телефон читает готовый снимок,
@@ -617,9 +645,9 @@ struct Snapshot {
 	bool active = false, reconnecting = false, autoStart = true;
 	long long bytes = 0, frames = 0, dropped = 0, seconds = 0;
 	double congestion = 0;
-	std::string nick, status, mic, youtube, adStatus;
+	std::string nick, status, mic, picture, youtube, adStatus;
 	bool adReady = false;
-	int adLeft = 0, youtubeViewers = -1, twitchViewers = -1;
+	int youtubeViewers = -1, twitchViewers = -1;
 } snapshot;
 std::mutex snapshotLock;
 
@@ -632,13 +660,13 @@ void updateSnapshot()
 	next.nick = ui.nick->text().trimmed().toLower().toStdString();
 	next.status = ui.status->text().toStdString();
 	next.mic = micState;
+	next.picture = pictureState;
 	next.youtubeViewers = youtubeViewers();
 	next.twitchViewers = twitchViewers;
 #ifdef TSS_FULL
 	next.youtube = fullLiveLink().toStdString();
 	const FullAdState ad = fullAdState();
 	next.adReady = ad.ready;
-	next.adLeft = ad.left;
 	next.adStatus = ad.status.toStdString();
 #endif
 	if (stream.active()) {
@@ -671,9 +699,9 @@ void onGetStatus(obs_data_t *, obs_data_t *response, void *)
 	obs_data_set_string(response, "nick", snapshot.nick.c_str());
 	obs_data_set_string(response, "status", snapshot.status.c_str());
 	obs_data_set_string(response, "mic", snapshot.mic.c_str());
+	obs_data_set_string(response, "picture", snapshot.picture.c_str());
 	obs_data_set_string(response, "youtube", snapshot.youtube.c_str());
 	obs_data_set_bool(response, "adReady", snapshot.adReady);
-	obs_data_set_int(response, "adLeft", snapshot.adLeft);
 	obs_data_set_string(response, "adStatus", snapshot.adStatus.c_str());
 	obs_data_set_int(response, "youtubeViewers", snapshot.youtubeViewers);
 	obs_data_set_int(response, "twitchViewers", snapshot.twitchViewers);
@@ -702,10 +730,9 @@ void onMark(obs_data_t *request, obs_data_t *, void *)
 	onUiThread([label] { fullAddMark(label); });
 }
 
-void onAd(obs_data_t *request, obs_data_t *, void *)
+void onAd(obs_data_t *, obs_data_t *, void *)
 {
-	const int seconds = (int)obs_data_get_int(request, "seconds");
-	onUiThread([seconds] { fullAd(seconds); });
+	onUiThread([] { fullAd(); });
 }
 #endif
 
@@ -842,6 +869,8 @@ QWidget *makeSettingsPage()
 
 	ui.autoStart = new QCheckBox(T("Settings.AutoStart"), page);
 	ui.micGuard = new QCheckBox(T("Settings.MicGuard"), page);
+	ui.micSilence = new QCheckBox(T("Settings.MicSilence"), page);
+	ui.pictureGuard = new QCheckBox(T("Settings.PictureGuard"), page);
 	ui.status = new QLabel(T("Status.Stopped"), page);
 	ui.status->setWordWrap(true);
 
@@ -868,6 +897,8 @@ QWidget *makeSettingsPage()
 	quality->addRow(T("Settings.VideoBitrate"), ui.vbitrate);
 	quality->addRow(ui.autoStart);
 	quality->addRow(ui.micGuard);
+	quality->addRow(ui.micSilence);
+	quality->addRow(ui.pictureGuard);
 	extra->addRow(T("Settings.Encoder"), ui.encoder);
 	extra->addRow(T("Settings.Preset"), ui.preset);
 	extra->addRow(T("Settings.AudioBitrate"), ui.abitrate);
@@ -960,7 +991,8 @@ void connectAutosave(QWidget *page)
 	for (QSpinBox *box : {ui.vbitrate, ui.abitrate})
 		QObject::connect(box, &QSpinBox::editingFinished, page, [] { saveSettings(); });
 	QObject::connect(ui.autoStart, &QCheckBox::clicked, page, [] { saveSettings(); });
-	QObject::connect(ui.micGuard, &QCheckBox::clicked, page, [] { saveSettings(); });
+	for (QCheckBox *box : {ui.micGuard, ui.micSilence, ui.pictureGuard})
+		QObject::connect(box, &QCheckBox::clicked, page, [] { saveSettings(); });
 	QObject::connect(ui.autoUpdate, &QCheckBox::clicked, page, [] { saveSettings(); });
 }
 
@@ -1102,6 +1134,7 @@ void onEvent(enum obs_frontend_event event, void *)
 		updateStop();
 		twitch::shutdown();
 		mic.release();
+		picture.release();
 		stream.release();
 		closeViews();
 		if (cookies) {
@@ -1203,6 +1236,11 @@ void obs_module_post_load(void)
 	ui.micWarning->setWordWrap(true);
 	ui.micWarning->hide();
 	layout->addWidget(ui.micWarning);
+	ui.pictureWarning = new QLabel(panel);
+	ui.pictureWarning->setObjectName("warning");
+	ui.pictureWarning->setWordWrap(true);
+	ui.pictureWarning->hide();
+	layout->addWidget(ui.pictureWarning);
 
 	auto *tabs = new QTabWidget(panel);
 	tabs->setDocumentMode(true);
@@ -1223,6 +1261,7 @@ void obs_module_post_load(void)
 		updateStatus();
 		updateStats();
 		updateMic();
+		updatePicture();
 		updateSnapshot();
 #ifdef TSS_FULL
 		fullTick(stream.output);

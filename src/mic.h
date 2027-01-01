@@ -10,7 +10,7 @@ public:
 	enum State { Ok, Muted, Silent };
 
 	// Вызывается раз в секунду из потока интерфейса.
-	State check(bool live)
+	State check(bool live, bool watchSilence)
 	{
 		bool any = false, on = false;
 		for (int i = 0; i < 4; i++) {
@@ -35,7 +35,7 @@ public:
 			return now - mutedSince >= MutedAfter ? Muted : Ok;
 		}
 		mutedSince = 0;
-		return now - lastSound.load() >= SilentAfter ? Silent : Ok;
+		return watchSilence && now - lastSound.load() >= SilentAfter ? Silent : Ok;
 	}
 
 	void release()
@@ -46,7 +46,7 @@ public:
 
 private:
 	static constexpr uint64_t MutedAfter = 10ULL * 1000000000ULL;
-	static constexpr uint64_t SilentAfter = 120ULL * 1000000000ULL;
+	static constexpr uint64_t SilentAfter = 300ULL * 1000000000ULL;
 	static constexpr float SoundDb = -50.0f;
 
 	struct Slot {

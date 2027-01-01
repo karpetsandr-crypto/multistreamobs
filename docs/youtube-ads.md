@@ -3,8 +3,8 @@
 **Full** edition only. After signing in, the plugin takes the stream title and link straight from YouTube,
 shows viewers and runs ads. A one-time setup of about 10 minutes, free of charge.
 
-The button does the same as “Insert ad” in the YouTube live dock, but lets you pick the length
-(30, 60, 90, 120 or 180 seconds) and works from your phone.
+The button does the same as “Insert ad” in the YouTube live dock, and asks for a 60-second break.
+It also works from your phone.
 
 ## Why you need your own Google Cloud project
 
@@ -42,9 +42,9 @@ access to your channel.
 
 ## Using it
 
-- **In OBS:** on the live tab pick a length and press **Show ad**.
-- **On the phone:** the **YouTube ad** section of the remote. Pick a length, press the button and confirm.
-  It is active only while you are live on YouTube.
+- **In OBS:** on the live tab press **Show ad**.
+- **On the phone:** the **YouTube ad** section of the remote, button **Show ad**. It works at once, with no
+  confirmation, and is active only while you are live on YouTube.
 
 A second ad cannot be started while one is running.
 

@@ -24,8 +24,7 @@ void fullSetYoutube(const QString &value);
 // Реклама YouTube для пульта
 struct FullAdState {
 	bool ready = false; // вход выполнен
-	int left = 0;       // секунд до конца рекламы
 	QString status;
 };
-void fullAd(int seconds); // только из потока интерфейса
+void fullAd(); // только из потока интерфейса
 FullAdState fullAdState();
